@@ -1,13 +1,11 @@
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Any, Generic, TypeVar
+from typing import Any
 
 import anthropic
 from pydantic import BaseModel
 
 from app.config import Settings, get_settings
-
-T = TypeVar("T", bound=BaseModel)
 
 # Server-side refusal fallback: if the primary model declines, the API re-runs the
 # request on a fallback model it picks by refusal category, inside the same call.
@@ -60,14 +58,14 @@ class LlmOptions:
 
 
 @dataclass(frozen=True)
-class StructuredResult(Generic[T]):
+class StructuredResult[T: BaseModel]:
     parsed: T
     model: str  # the model that actually answered (may differ if a refusal fallback ran)
     input_tokens: int
     output_tokens: int
 
 
-async def parse_structured(
+async def parse_structured[T: BaseModel](
     client: anthropic.AsyncAnthropic,
     opts: LlmOptions,
     *,

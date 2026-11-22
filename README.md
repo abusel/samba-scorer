@@ -39,6 +39,9 @@ uv run ruff check .
 | GET | `/credits` | balance + ledger |
 | POST | `/admin/credits/grant` | admin only, `{email, amount, note?}` |
 | POST | `/hands/identify` | multipart `image` (HEIC, JPEG, PNG, WebP, GIF) → cards on the player's rack |
+| POST | `/boards` | multipart `image` → starts a board scan, returns melds read so far |
+| POST | `/boards/{id}/photos` | multipart `image` → adds a photo, re-reads all photos together |
+| GET | `/boards/{id}` | latest board reading |
 
 Errors are always `{"error": {"code", "message", "details?"}}`.
 
@@ -60,14 +63,32 @@ being sent to the model.
 Credits are charged before the LLM call (cost = `IDENTIFY_HAND_CREDIT_COST`) and refunded
 automatically on any non-200 outcome.
 
+## Board scans
+
+One photo often can't show the whole table, so a board scan is built up from several:
+
+1. `POST /boards` with the first photo. The scan is charged once (`BOARD_SCAN_CREDIT_COST`).
+2. If melds are cut off or covered, `status` is `needs_more_photos` and `missing_areas` says
+   what's missing and where to take the next photo.
+3. `POST /boards/{id}/photos` with the next photo (free). The model sees every photo so far
+   and merges them, counting each physical meld once.
+4. Stops at `complete`, or at `incomplete` once `BOARD_SCAN_MAX_PHOTOS` is reached; the
+   remaining gaps are left for follow-up questions.
+
+The reading groups melds into `areas` (clusters on the table, labelled A, B, ...). Each meld
+has `kind` (`canasta` / `samba` / `wild_canasta` / `unclear`), `rank` or `suit`, its visible
+`cards`, and `stacked` / `cut_off` flags. Which team owns an area isn't knowable from a
+photo, so that's a follow-up question. A photo that can't be used is discarded and the
+scan keeps its previous reading. Photos are stored in Postgres for now.
+
 ## Layout
 
 ```
 app/
-  api/            routers (auth, credits, hands)
+  api/            routers (auth, credits, hands, boards)
   llm/            client + error mapping, image prep, one module per LLM call
-  services/       credit ledger (atomic charge/grant)
-  models.py       users, credit_transactions, llm_jobs
+  services/       credit ledger (atomic charge/grant), LLM job lifecycle
+  models.py       users, credit_transactions, llm_jobs, board_scans, board_scan_photos
   cards.py        Rank / Suit / Card
 alembic/          migrations
 ```

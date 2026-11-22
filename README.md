@@ -38,7 +38,7 @@ uv run ruff check .
 | GET | `/me` | current user + credit balance |
 | GET | `/credits` | balance + ledger |
 | POST | `/admin/credits/grant` | admin only, `{email, amount, note?}` |
-| POST | `/hands/identify` | multipart `image` → cards on the player's rack |
+| POST | `/hands/identify` | multipart `image` (HEIC, JPEG, PNG, WebP, GIF) → cards on the player's rack |
 
 Errors are always `{"error": {"code", "message", "details?"}}`.
 
@@ -53,6 +53,9 @@ Errors are always `{"error": {"code", "message", "details?"}}`.
 | 400 / 413 | `invalid_image`, `unsupported_image_type`, `image_too_large` | bad upload |
 | 402 | `insufficient_credits` | |
 | 502 / 503 / 500 | `llm_unavailable`, `llm_bad_output`, `llm_rate_limited`, `internal_error` | |
+
+iPhone HEIC photos are converted to JPEG (and downscaled/rotated as needed) before
+being sent to the model.
 
 Credits are charged before the LLM call (cost = `IDENTIFY_HAND_CREDIT_COST`) and refunded
 automatically on any non-200 outcome.

@@ -132,3 +132,27 @@ def test_prepare_image_passes_small_images_through():
     raw = png_bytes()
     prepared = prepare_image(raw)
     assert prepared.data == raw and prepared.media_type == "image/png"
+
+
+def heic_bytes(size: tuple[int, int] = (4032, 3024)) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", size, (200, 0, 0)).save(buf, format="HEIF")
+    return buf.getvalue()
+
+
+def test_prepare_image_converts_iphone_heic_to_jpeg():
+    prepared = prepare_image(heic_bytes())
+    assert prepared.media_type == "image/jpeg"
+    assert prepared.data[:3] == b"\xff\xd8\xff"
+    assert (prepared.width, prepared.height) == (2576, 1932)
+
+
+async def test_identify_accepts_heic_upload(client, auth_headers, fake_llm):
+    fake_llm.response = fake_response(
+        IdentifyHandLlmOutput(
+            outcome="identified", cards=[LlmCard(rank="K", suit="clubs", confidence="high")], notes=None
+        )
+    )
+    r = await client.post(URL, files=upload(heic_bytes(), "IMG_0001.HEIC", "image/heic"), headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert fake_llm.calls[0]["messages"][0]["content"][0]["source"]["media_type"] == "image/jpeg"

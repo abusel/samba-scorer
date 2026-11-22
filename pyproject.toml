@@ -13,6 +13,7 @@ dependencies = [
     "email-validator>=2.4.0",
     "fastapi>=0.165.0",
     "pillow>=13.0.0",
+    "pillow-heif>=1.8.1",
     "pwdlib[argon2]>=0.4.2",
     "pydantic>=2",
     "pydantic-settings>=2.16.3",

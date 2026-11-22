@@ -6,9 +6,15 @@ import io
 from dataclasses import dataclass
 
 from PIL import Image, ImageOps, UnidentifiedImageError
+from pillow_heif import register_heif_opener
 
 from app.errors import AppError
 
+# iPhones shoot HEIC by default. Pillow can read it with this plugin; the Messages API
+# can't, so HEIC is always converted to JPEG below.
+register_heif_opener()
+
+# Formats the Messages API accepts as-is.
 _FORMAT_TO_MEDIA_TYPE = {
     "JPEG": "image/jpeg",
     "PNG": "image/png",
@@ -20,6 +26,8 @@ _FORMAT_TO_MEDIA_TYPE = {
 _MAX_API_BYTES = 4_500_000
 _MAX_LONG_EDGE = 2576
 _EXIF_ORIENTATION = 0x0112
+# Readable by us but not by the API; always re-encoded as JPEG.
+_CONVERT_FORMATS = {"HEIF"}
 
 
 @dataclass(frozen=True)
@@ -56,16 +64,18 @@ def prepare_image(raw: bytes) -> PreparedImage:
         raise AppError(400, "invalid_image", "The uploaded file is not a readable image.") from exc
 
     fmt = img.format or ""
-    if fmt not in _FORMAT_TO_MEDIA_TYPE:
+    if fmt not in _FORMAT_TO_MEDIA_TYPE and fmt not in _CONVERT_FORMATS:
         raise AppError(
-            400, "unsupported_image_type", f"Unsupported image format {fmt or 'unknown'}; use JPEG, PNG, WebP or GIF."
+            400,
+            "unsupported_image_type",
+            f"Unsupported image format {fmt or 'unknown'}; use HEIC, JPEG, PNG, WebP or GIF.",
         )
 
     # Phone photos often store pixels sideways and rely on the EXIF orientation tag.
     needs_rotation = img.getexif().get(_EXIF_ORIENTATION, 1) != 1
     too_big = len(raw) > _MAX_API_BYTES or max(img.size) > _MAX_LONG_EDGE
 
-    if needs_rotation or too_big:
+    if needs_rotation or too_big or fmt in _CONVERT_FORMATS:
         out = ImageOps.exif_transpose(img).convert("RGB")
         out.thumbnail((_MAX_LONG_EDGE, _MAX_LONG_EDGE), Image.Resampling.LANCZOS)
         buf = io.BytesIO()

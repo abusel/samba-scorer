@@ -6,7 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
-from app.llm.identify_hand import IdentifiedCard
+from app.llm.card_schema import ReadCard
+from app.llm.identify_board import MeldArea
 
 
 class RegisterRequest(BaseModel):
@@ -65,9 +66,22 @@ class AdminGrantResponse(BaseModel):
 
 class IdentifyHandResponse(BaseModel):
     job_id: uuid.UUID
-    cards: list[IdentifiedCard]
+    cards: list[ReadCard]
     card_count: int
     low_confidence_count: int
     notes: str | None
     credits_charged: int
+    credit_balance: int
+
+
+class BoardScanResponse(BaseModel):
+    scan_id: uuid.UUID
+    status: Literal["complete", "needs_more_photos", "incomplete"]
+    photo_count: int
+    max_photos: int
+    can_add_photo: bool
+    areas: list[MeldArea]
+    # When status isn't "complete": what's missing and where to take the next photo.
+    missing_areas: list[str]
+    notes: str | None
     credit_balance: int

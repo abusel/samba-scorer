@@ -10,6 +10,8 @@ os.environ["DATABASE_URL"] = os.environ.get(
 os.environ["JWT_SECRET"] = "test-secret-" + "x" * 32
 os.environ["SIGNUP_BONUS_CREDITS"] = "5"
 os.environ["IDENTIFY_HAND_CREDIT_COST"] = "1"
+os.environ["BOARD_SCAN_CREDIT_COST"] = "2"
+os.environ["BOARD_SCAN_MAX_PHOTOS"] = "3"
 
 import httpx
 import pytest
@@ -35,7 +37,9 @@ async def _schema() -> AsyncIterator[None]:
 @pytest.fixture(autouse=True)
 async def _clean_tables() -> None:
     async with get_engine().begin() as conn:
-        await conn.execute(text("TRUNCATE users, credit_transactions, llm_jobs CASCADE"))
+        await conn.execute(
+            text("TRUNCATE users, credit_transactions, llm_jobs, board_scans, board_scan_photos CASCADE")
+        )
 
 
 class FakeAnthropic:

@@ -4,6 +4,7 @@ import base64
 import hashlib
 import io
 from dataclasses import dataclass
+from typing import Any
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 from pillow_heif import register_heif_opener
@@ -42,6 +43,9 @@ class PreparedImage:
     @property
     def base64(self) -> str:
         return base64.standard_b64encode(self.data).decode("ascii")
+
+    def content_block(self) -> dict[str, Any]:
+        return {"type": "image", "source": {"type": "base64", "media_type": self.media_type, "data": self.base64}}
 
     def meta(self) -> dict[str, object]:
         return {

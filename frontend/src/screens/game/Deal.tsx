@@ -13,7 +13,7 @@ const SEATS = [
 ];
 
 const STEPS = [
-  "Shuffle three decks and six jokers together.",
+  "Shuffle six decks together, jokers included.",
   "Deal 15 cards to each player.",
   "Turn one card up to start the discard pile.",
 ];

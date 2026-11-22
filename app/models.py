@@ -9,7 +9,17 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, MetaData, String, Text, func
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    LargeBinary,
+    MetaData,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -36,6 +46,7 @@ class CreditReason(StrEnum):
 
 class LlmJobKind(StrEnum):
     IDENTIFY_HAND = "identify_hand"
+    IDENTIFY_BOARD = "identify_board"
 
 
 class LlmJobStatus(StrEnum):
@@ -43,6 +54,13 @@ class LlmJobStatus(StrEnum):
     RUNNING = "running"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
+
+
+class BoardScanStatus(StrEnum):
+    COMPLETE = "complete"  # every meld area was readable
+    NEEDS_MORE_PHOTOS = "needs_more_photos"  # something is cut off; the client should add a photo
+    INCOMPLETE = "incomplete"  # photo cap reached with gaps left; follow-up questions fill them
+    FAILED = "failed"  # the first photo couldn't be read at all; nothing to build on
 
 
 class User(Base):
@@ -88,6 +106,46 @@ class LlmJob(Base):
     input_tokens: Mapped[int | None]
     output_tokens: Mapped[int | None]
     credits_charged: Mapped[int] = mapped_column(default=0, server_default="0")
+    board_scan_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("board_scans.id", ondelete="SET NULL"), index=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class BoardScan(Base):
+    """A reading of the melds on the table, built up from one or more photos."""
+
+    __tablename__ = "board_scans"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    status: Mapped[str] = mapped_column(String(32))
+    # Latest merged reading across all photos (BoardReading JSON).
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class BoardScanPhoto(Base):
+    """A normalized (rotated, resized, JPEG/PNG) photo, kept so later photos can be read together with it.
+
+    Stored in Postgres for now; move to object storage when a worker takes over the LLM calls.
+    """
+
+    __tablename__ = "board_scan_photos"
+    __table_args__ = (UniqueConstraint("board_scan_id", "position", name="board_scan_photos_scan_position"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    board_scan_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("board_scans.id", ondelete="CASCADE"), index=True)
+    position: Mapped[int]  # 0-based order the photos were taken in
+    media_type: Mapped[str] = mapped_column(String(32))
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    sha256: Mapped[str] = mapped_column(String(64))
+    width: Mapped[int]
+    height: Mapped[int]
+    original_bytes: Mapped[int]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

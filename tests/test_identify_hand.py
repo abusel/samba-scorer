@@ -7,7 +7,8 @@ from PIL import Image
 from sqlalchemy import select
 
 from app.db import get_sessionmaker
-from app.llm.identify_hand import IdentifyHandLlmOutput, LlmCard
+from app.llm.card_schema import LlmCard
+from app.llm.identify_hand import IdentifyHandLlmOutput
 from app.llm.images import prepare_image
 from app.models import LlmJob
 from tests.conftest import fake_response, png_bytes

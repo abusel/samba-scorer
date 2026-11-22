@@ -1,12 +1,13 @@
 """LLM call: read every card on a player's Samba rack from a photo."""
 
+from dataclasses import replace
 from typing import Literal
 
 import anthropic
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
-from app.cards import Card, Rank, Suit
-from app.llm.client import FALLBACK_BETA, LlmCallError, translate_api_error
+from app.llm.card_schema import LlmCard, ReadCard, to_read_card
+from app.llm.client import LlmOptions, StructuredResult, parse_structured
 from app.llm.images import PreparedImage
 
 SYSTEM_PROMPT = """\
@@ -43,98 +44,40 @@ uncertain, or null if everything was clear.
 
 USER_INSTRUCTION = "Identify every card on this player's rack."
 
-
-class LlmCard(BaseModel):
-    rank: Rank = Field(description="Card rank; JOKER for jokers.")
-    suit: Suit | None = Field(description="Card suit; null for jokers or if the suit is not visible.")
-    confidence: Literal["high", "low"] = Field(description="'low' if the card is partly hidden or ambiguous.")
+Outcome = Literal["identified", "no_rack", "unreadable"]
 
 
 class IdentifyHandLlmOutput(BaseModel):
     """Schema the model is constrained to via structured outputs."""
 
-    outcome: Literal["identified", "no_rack", "unreadable"]
+    outcome: Outcome
     cards: list[LlmCard]
     notes: str | None
 
 
-class IdentifiedCard(Card):
-    confidence: Literal["high", "low"]
-
-
-class IdentifyHandResult(BaseModel):
-    outcome: Literal["identified", "no_rack", "unreadable"]
-    cards: list[IdentifiedCard]
+class HandReading(BaseModel):
+    outcome: Outcome
+    cards: list[ReadCard]
     notes: str | None
-    model: str
-    input_tokens: int
-    output_tokens: int
 
 
 async def identify_hand(
-    client: anthropic.AsyncAnthropic,
-    image: PreparedImage,
-    *,
-    model: str,
-    effort: str,
-    max_tokens: int,
-) -> IdentifyHandResult:
-    try:
-        response = await client.beta.messages.parse(
-            model=model,
-            max_tokens=max_tokens,
-            betas=[FALLBACK_BETA],
-            fallbacks="default",
-            output_config={"effort": effort},
-            output_format=IdentifyHandLlmOutput,
-            system=SYSTEM_PROMPT,
-            messages=[
-                {
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "image",
-                            "source": {"type": "base64", "media_type": image.media_type, "data": image.base64},
-                        },
-                        {"type": "text", "text": USER_INSTRUCTION},
-                    ],
-                }
-            ],
-        )
-    except anthropic.APIError as exc:
-        raise translate_api_error(exc) from exc
-
-    if response.stop_reason == "refusal":
-        raise LlmCallError("image_rejected", "The image could not be processed.")
-    if response.stop_reason == "max_tokens":
-        raise LlmCallError("llm_bad_output", "The model's answer was cut off before it finished.", retryable=True)
-
-    parsed = response.parsed_output
-    if parsed is None:
-        raise LlmCallError("llm_bad_output", "The model returned an answer we could not parse.", retryable=True)
-
-    cards = [
-        IdentifiedCard(
-            rank=c.rank,
-            suit=None if c.rank is Rank.JOKER else c.suit,
-            confidence=c.confidence,
-        )
-        for c in parsed.cards
-    ]
-    if parsed.outcome == "identified" and not cards:
-        # A rack with zero readable cards is effectively unreadable.
-        return _result(response, "unreadable", [], parsed.notes or "No cards could be read on the rack.")
-    if parsed.outcome != "identified":
-        cards = []
-    return _result(response, parsed.outcome, cards, parsed.notes)
-
-
-def _result(response, outcome, cards, notes) -> IdentifyHandResult:  # type: ignore[no-untyped-def]
-    return IdentifyHandResult(
-        outcome=outcome,
-        cards=cards,
-        notes=notes,
-        model=response.model,
-        input_tokens=response.usage.input_tokens,
-        output_tokens=response.usage.output_tokens,
+    client: anthropic.AsyncAnthropic, image: PreparedImage, opts: LlmOptions
+) -> StructuredResult[HandReading]:
+    raw = await parse_structured(
+        client,
+        opts,
+        system=SYSTEM_PROMPT,
+        content=[image.content_block(), {"type": "text", "text": USER_INSTRUCTION}],
+        output_format=IdentifyHandLlmOutput,
     )
+    return replace(raw, parsed=normalize(raw.parsed))  # type: ignore[arg-type]
+
+
+def normalize(out: IdentifyHandLlmOutput) -> HandReading:
+    if out.outcome != "identified":
+        return HandReading(outcome=out.outcome, cards=[], notes=out.notes)
+    if not out.cards:
+        # A rack with zero readable cards is effectively unreadable.
+        return HandReading(outcome="unreadable", cards=[], notes=out.notes or "No cards could be read on the rack.")
+    return HandReading(outcome="identified", cards=[to_read_card(c) for c in out.cards], notes=out.notes)

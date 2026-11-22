@@ -20,11 +20,15 @@ class Settings(BaseSettings):
     llm_model: str = "claude-opus-5-5"
     llm_effort: Literal["low", "medium", "high", "xhigh", "max"] = "high"
     llm_max_tokens: int = 16000
-    llm_timeout_seconds: float = 120.0
+    llm_timeout_seconds: float = 300.0  # multi-photo board reads at high effort can be slow
 
     # Credits
     signup_bonus_credits: int = 0
     identify_hand_credit_cost: int = 0
+    board_scan_credit_cost: int = 0  # charged once per scan, however many photos it takes
+
+    # Board scans
+    board_scan_max_photos: int = 4
 
     # Uploads
     max_upload_bytes: int = 20 * 1024 * 1024

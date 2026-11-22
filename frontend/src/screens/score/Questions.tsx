@@ -78,7 +78,7 @@ export default function Questions() {
 
       <Sheet className="pt-[22px]">
         {questions.isPending && (
-          <div className="flex flex-1 items-center justify-center gap-3 text-sm text-muted">
+          <div className="flex flex-1 items-center justify-center gap-3 text-sm text-subtle">
             <Spinner /> Checking the photos…
           </div>
         )}
@@ -128,7 +128,7 @@ function QuestionCard({ q, value, onChange }: { q: FollowUpQuestion; value: numb
       <div className="flex items-center gap-3">
         <Avatar name={game.teams[teamIndex]?.name ?? "?"} side={teamIndex} />
         <span className="flex flex-col gap-1">
-          <span className="text-xs font-semibold text-muted">{q.context}</span>
+          <span className="text-xs font-semibold text-subtle">{q.context}</span>
           <span id={qid} className="text-base leading-[1.3] font-semibold">
             {q.prompt}
           </span>
@@ -150,7 +150,7 @@ function QuestionCard({ q, value, onChange }: { q: FollowUpQuestion; value: numb
                 onClick={() => onChange(o.value)}
                 className={cx(
                   "h-11 rounded-lg border text-sm font-semibold",
-                  on ? "border-navy bg-navy text-snow" : "border-transparent text-navy hover:bg-white",
+                  on ? "border-ink bg-ink text-white" : "border-transparent text-ink hover:bg-white",
                 )}
               >
                 {o.label}
@@ -161,7 +161,7 @@ function QuestionCard({ q, value, onChange }: { q: FollowUpQuestion; value: numb
       )}
 
       {q.note && (
-        <span className="text-xs leading-[1.4] text-muted">
+        <span className="text-xs leading-[1.4] text-subtle">
           {q.kind === "count" ? renderNote(q.note, { n: Number(value), rest: q.max - Number(value) }) : q.note}
         </span>
       )}
@@ -176,7 +176,7 @@ function CountInput({ q, value, onChange, labelledBy }: {
   labelledBy: string;
 }) {
   const [one, many] = q.unit;
-  const step = "flex size-12 items-center justify-center rounded-[10px] border border-line bg-white text-navy disabled:opacity-40";
+  const step = "flex size-12 items-center justify-center rounded-[10px] border border-line bg-white text-ink disabled:opacity-40";
   return (
     <div role="group" aria-labelledby={labelledBy} className="flex items-center justify-between rounded-[10px] bg-quiet p-2">
       <button type="button" aria-label={`One fewer ${one}`} className={step} disabled={value <= q.min} onClick={() => onChange(value - 1)}>
@@ -186,7 +186,7 @@ function CountInput({ q, value, onChange, labelledBy }: {
         <span aria-live="polite" className="font-serif text-[32px] leading-none font-bold tabular-nums">
           {value}
         </span>
-        <span className="text-xs text-muted">{value === 1 ? one : many}</span>
+        <span className="text-xs text-subtle">{value === 1 ? one : many}</span>
       </span>
       <button type="button" aria-label={`One more ${one}`} className={step} disabled={value >= q.max} onClick={() => onChange(value + 1)}>
         <Plus />

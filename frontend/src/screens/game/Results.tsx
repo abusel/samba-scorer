@@ -69,7 +69,7 @@ export default function Results() {
       />
 
       <div className="flex flex-col gap-2.5 px-6 pt-5">
-        <p className="text-[13px] font-semibold text-sky">
+        <p className="text-[13px] font-semibold text-accent-deep">
           {outName} went out{hand.went_out_with_samba ? " with a samba" : ""}
         </p>
         <h1 className="font-serif text-[32px] leading-[1.18] font-normal tracking-[-0.01em]">
@@ -89,7 +89,7 @@ export default function Results() {
         <ScoreCard name={a.name} total={scores[0]} delta={ta.total} target={game.target_score} side={0} highlight={winner.id === a.id} />
         <ScoreCard name={b.name} total={scores[1]} delta={tb.total} target={game.target_score} side={1} highlight={winner.id === b.id} />
       </div>
-      <p className="px-6 pt-3.5 pb-6 text-[13px] text-mist">
+      <p className="px-6 pt-3.5 pb-6 text-[13px] text-subtle">
         {gameOver
           ? `${leader.name} reached ${fmt(game.target_score)}.`
           : `${leader.name} needs ${fmt(game.target_score - scores[leaderIdx])} more to reach ${fmt(game.target_score)}.`}
@@ -101,7 +101,7 @@ export default function Results() {
           {editable && (
             <Link
               to={`/games/${game.id}/score/questions`}
-              className="flex h-11 items-center px-1 text-[13px] font-semibold text-ruth no-underline hover:text-ruth-hover"
+              className="flex h-11 items-center px-1 text-[13px] font-semibold text-accent-deep no-underline hover:text-ink"
             >
               Edit
             </Link>
@@ -114,17 +114,17 @@ export default function Results() {
               <th scope="col" className="pb-2">
                 <span className="sr-only">Category</span>
               </th>
-              <th scope="col" className="w-[84px] truncate pb-2 text-right text-xs font-semibold text-muted">
+              <th scope="col" className="w-[84px] truncate pb-2 text-right text-xs font-semibold text-subtle">
                 {a.name}
               </th>
-              <th scope="col" className="w-[84px] truncate pb-2 text-right text-xs font-semibold text-muted">
+              <th scope="col" className="w-[84px] truncate pb-2 text-right text-xs font-semibold text-subtle">
                 {b.name}
               </th>
             </tr>
           </thead>
           <tbody>
             {ROWS.map(({ key, label }) => (
-              <tr key={key} className="border-t border-line">
+              <tr key={key} className="border-t border-line-soft">
                 <th scope="row" className="py-2.5 text-left font-normal">
                   {label}
                 </th>
@@ -132,7 +132,7 @@ export default function Results() {
                 <Cell v={tb[key]} />
               </tr>
             ))}
-            <tr className="border-t-2 border-navy">
+            <tr className="border-t-2 border-ink">
               <th scope="row" className="pt-3 text-left font-bold">
                 Hand total
               </th>
@@ -156,7 +156,7 @@ export default function Results() {
 
 function Cell({ v }: { v: number }) {
   return (
-    <td className={cx("py-2.5 text-right", v === 0 ? "text-muted" : v < 0 && "text-heart")}>
+    <td className={cx("py-2.5 text-right", v === 0 ? "text-subtle" : v < 0 && "text-accent-deep")}>
       {v === 0 ? "–" : v < 0 ? `−${fmt(-v)}` : fmt(v)}
     </td>
   );
@@ -171,23 +171,29 @@ function ScoreCard({ name, total, delta, target, side, highlight }: {
   highlight: boolean;
 }) {
   const pct = Math.max(0, Math.min(100, (total / target) * 100));
+  // The hand's winner gets the dark card; team colour stays on the dot and bar.
+  const mark = side === 0 ? "bg-accent" : "bg-taupe";
   return (
     <div
       className={cx(
         "flex min-w-0 flex-col gap-2 rounded-xl border p-3.5",
-        highlight ? "border-sky/45 bg-mist/7" : "border-mist/12 bg-mist/4",
+        highlight ? "border-ink bg-ink text-white shadow-dark" : "border-line bg-white",
       )}
     >
       <span className="flex min-w-0 items-center gap-2 text-[13px] font-semibold">
-        <span aria-hidden="true" className={cx("size-2.5 shrink-0 rounded-full", side === 0 ? "bg-sky" : "bg-mist")} />
+        <span aria-hidden="true" className={cx("size-2.5 shrink-0 rounded-full", mark)} />
         <span className="truncate">{name}</span>
       </span>
       <span className="font-serif text-[30px] leading-none font-bold tracking-[-0.01em] tabular-nums">{fmt(total)}</span>
-      <span className={cx("text-xs font-semibold tabular-nums", side === 0 ? "text-sky" : "text-mist")}>
+      <span className={cx("text-xs font-semibold tabular-nums", highlight ? "text-accent-on-ink" : "text-subtle")}>
         {signed(delta)} this hand
       </span>
-      <div role="img" aria-label={`${fmt(total)} of ${fmt(target)}`} className="mt-1 h-1.5 overflow-hidden rounded-full bg-mist/14">
-        <div className={cx("h-1.5 rounded-full", side === 0 ? "bg-sky" : "bg-mist")} style={{ width: `${pct}%` }} />
+      <div
+        role="img"
+        aria-label={`${fmt(total)} of ${fmt(target)}`}
+        className={cx("mt-1 h-1.5 overflow-hidden rounded-full", highlight ? "bg-white/16" : "bg-soft")}
+      >
+        <div className={cx("h-1.5 rounded-full", mark)} style={{ width: `${pct}%` }} />
       </div>
     </div>
   );

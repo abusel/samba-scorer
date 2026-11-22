@@ -9,10 +9,10 @@ export { cx };
 /** Dark phone-width page. On desktop it centers as a column. */
 export function Screen({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <div className="min-h-dvh bg-navy">
+    <div className="min-h-dvh bg-page">
       <div
         className={cx(
-          "mx-auto flex min-h-dvh w-full max-w-[430px] flex-col overflow-x-clip bg-navy text-snow",
+          "mx-auto flex min-h-dvh w-full max-w-[430px] flex-col overflow-x-clip bg-page text-ink",
           className,
         )}
       >
@@ -23,7 +23,7 @@ export function Screen({ children, className }: { children: ReactNode; className
 }
 
 const circleBtn =
-  "flex size-11 shrink-0 items-center justify-center rounded-full border border-mist/18 text-snow no-underline hover:bg-mist/8";
+  "flex size-11 shrink-0 items-center justify-center rounded-full border border-line bg-white text-ink no-underline hover:bg-soft";
 
 export function BackButton({ to, label = "Back" }: { to?: string; label?: string }) {
   const navigate = useNavigate();
@@ -59,9 +59,9 @@ export function TopBar({ back, title, subtitle, right }: {
       {back ?? <span className="w-11" />}
       <div className="flex min-w-0 flex-col items-center gap-[3px] text-center">
         <span className="text-sm font-semibold">{title}</span>
-        {subtitle && <span className="truncate text-xs text-mist tabular-nums">{subtitle}</span>}
+        {subtitle && <span className="truncate text-xs text-subtle tabular-nums">{subtitle}</span>}
       </div>
-      <span className="flex w-11 justify-end text-right text-[13px] text-mist">{right}</span>
+      <span className="flex w-11 justify-end text-right text-[13px] text-subtle">{right}</span>
     </header>
   );
 }
@@ -76,7 +76,7 @@ export function StepBar({ total, current }: { total: number; current: number }) 
       {Array.from({ length: total }, (_, i) => (
         <span
           key={i}
-          className={cx("h-[3px] rounded-full", i < current - 1 ? "bg-sky" : i === current - 1 ? "bg-snow" : "bg-mist/18")}
+          className={cx("h-[3px] rounded-full", i < current - 1 ? "bg-ink" : i === current - 1 ? "bg-accent" : "bg-line")}
         />
       ))}
     </div>
@@ -92,21 +92,21 @@ export function Intro({ eyebrow, title, children, className }: {
 }) {
   return (
     <div className={cx("flex flex-col gap-2.5 px-6 pt-6 pb-6", className)}>
-      {eyebrow && <p className="text-[13px] font-semibold text-sky">{eyebrow}</p>}
+      {eyebrow && <p className="text-[13px] font-semibold text-accent-deep">{eyebrow}</p>}
       <h1 className="font-serif text-[30px] leading-[1.2] font-normal tracking-[-0.01em]">{title}</h1>
-      {children && <p className="text-sm leading-normal text-mist">{children}</p>}
+      {children && <p className="text-sm leading-normal text-subtle">{children}</p>}
     </div>
   );
 }
 
-export const Em = ({ children }: { children: ReactNode }) => <span className="text-sky">{children}</span>;
+export const Em = ({ children }: { children: ReactNode }) => <span className="text-accent">{children}</span>;
 
 /** The white panel that slides up under the dark intro. */
 export function Sheet({ children, className }: { children: ReactNode; className?: string }) {
   return (
     <section
       className={cx(
-        "sheet flex flex-1 flex-col gap-3.5 rounded-t-3xl bg-white px-5 pt-6 pb-[calc(28px+env(safe-area-inset-bottom))] text-navy",
+        "sheet flex flex-1 flex-col gap-3.5 rounded-t-3xl border-t border-line-soft bg-white shadow-sheet px-5 pt-6 pb-[calc(28px+env(safe-area-inset-bottom))] text-ink",
         className,
       )}
     >
@@ -116,11 +116,11 @@ export function Sheet({ children, className }: { children: ReactNode; className?
 }
 
 const primary =
-  "flex h-[52px] w-full items-center justify-center gap-2 rounded-[10px] bg-ruth px-4 text-base font-semibold text-snow no-underline shadow-cta transition-colors hover:bg-ruth-hover disabled:cursor-not-allowed disabled:bg-ruth/45 disabled:text-snow/70 disabled:shadow-none";
+  "flex h-[52px] w-full items-center justify-center gap-2 rounded-[10px] bg-accent px-4 text-base font-semibold text-white no-underline shadow-cta transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-accent/40 disabled:text-white/80 disabled:shadow-none";
 const ghost =
-  "flex h-[52px] w-full items-center justify-center gap-2 rounded-[10px] border border-mist/24 px-4 text-base font-semibold text-snow no-underline hover:bg-mist/6 disabled:opacity-50";
+  "flex h-[52px] w-full items-center justify-center gap-2 rounded-[10px] border border-line bg-white px-4 text-base font-semibold text-ink no-underline hover:bg-soft disabled:opacity-50";
 const light =
-  "flex h-12 w-full items-center justify-center rounded-[10px] border border-line bg-white text-sm font-semibold text-muted hover:bg-quiet";
+  "flex h-12 w-full items-center justify-center rounded-[10px] border border-line bg-white text-sm font-semibold text-subtle hover:bg-quiet";
 
 const variants = { primary, ghost, light } as const;
 type Variant = keyof typeof variants;
@@ -150,7 +150,7 @@ export function Avatar({ name, side, size = 40, className }: {
       aria-hidden="true"
       className={cx(
         "flex shrink-0 items-center justify-center rounded-full font-semibold",
-        side === 0 ? "bg-ruth text-snow" : "bg-mist text-navy",
+        side === 0 ? "bg-accent text-white" : "bg-soft text-ink",
         className,
       )}
       style={{ width: size, height: size, fontSize: Math.round(size * 0.35) }}
@@ -163,8 +163,8 @@ export function Avatar({ name, side, size = 40, className }: {
 export function Note({ children, icon }: { children: ReactNode; icon?: ReactNode }) {
   return (
     <div className="flex items-start gap-3 rounded-xl bg-quiet px-4 py-3.5">
-      <span className="mt-px shrink-0 text-ruth">{icon ?? <Info />}</span>
-      <span className="text-[13px] leading-[1.45] text-navy">{children}</span>
+      <span className="mt-px shrink-0 text-accent-deep">{icon ?? <Info />}</span>
+      <span className="text-[13px] leading-[1.45] text-ink">{children}</span>
     </div>
   );
 }
@@ -177,7 +177,7 @@ export function Field({ label, id, className, ...input }: { label: string; id: s
       </label>
       <input
         id={id}
-        className="h-12 w-full rounded-[10px] border border-line px-3.5 text-base text-navy placeholder:text-muted focus:border-navy focus:outline-2 focus:outline-offset-1 focus:outline-ruth"
+        className="h-12 w-full rounded-[10px] border border-line px-3.5 text-base text-ink placeholder:text-subtle focus:border-ink focus:outline-2 focus:outline-offset-1 focus:outline-ink"
         {...input}
       />
     </div>
@@ -197,7 +197,7 @@ export function Spinner({ className }: { className?: string }) {
 export function LoadingScreen() {
   return (
     <Screen className="items-center justify-center">
-      <Spinner className="text-sky" />
+      <Spinner className="text-accent" />
     </Screen>
   );
 }
@@ -206,7 +206,7 @@ export function ErrorScreen({ message, to = "/" }: { message: string; to?: strin
   return (
     <Screen className="items-center justify-center gap-4 px-8 text-center">
       <p className="font-serif text-2xl">Something went wrong.</p>
-      <p className="text-sm text-mist">{message}</p>
+      <p className="text-sm text-subtle">{message}</p>
       <LinkButton to={to} variant="ghost" className="mt-4">
         Back to start
       </LinkButton>

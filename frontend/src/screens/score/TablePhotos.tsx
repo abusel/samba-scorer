@@ -67,12 +67,12 @@ export default function TablePhotos() {
         <div className="flex flex-col gap-2">
           <div className="flex items-baseline justify-between">
             <span className="text-sm font-semibold">Shot list</span>
-            <span className="text-[13px] text-muted tabular-nums">
+            <span className="text-[13px] text-subtle tabular-nums">
               {doneCount} of {shots.length} photos
             </span>
           </div>
           <div aria-hidden="true" className="h-1.5 overflow-hidden rounded-full bg-quiet">
-            <div className="h-1.5 rounded-full bg-navy transition-[width]" style={{ width: `${(doneCount / shots.length) * 100}%` }} />
+            <div className="h-1.5 rounded-full bg-ink transition-[width]" style={{ width: `${(doneCount / shots.length) * 100}%` }} />
           </div>
         </div>
 
@@ -117,17 +117,17 @@ function ShotRow({ spec, shot, next, onTake }: {
     <li
       className={cx(
         "flex min-h-[72px] items-center gap-3 rounded-xl py-2.5",
-        next ? "border-2 border-navy px-[11px]" : "border border-line px-3",
+        next ? "border-2 border-ink px-[11px]" : "border border-line px-3",
       )}
     >
       {shot ? (
-        <img src={shot.previewUrl} alt="" className="size-[52px] shrink-0 rounded-[10px] bg-navy-2 object-cover" />
+        <img src={shot.previewUrl} alt="" className="size-[52px] shrink-0 rounded-[10px] bg-ink object-cover" />
       ) : (
         <span
           aria-hidden="true"
           className={cx(
             "flex size-[52px] shrink-0 items-center justify-center rounded-[10px] border-[1.5px] border-dashed",
-            next ? "border-faint text-navy" : "border-[#CDD1D8] text-muted",
+            next ? "border-faint text-ink" : "border-line text-subtle",
           )}
         >
           <Camera size={20} />
@@ -135,19 +135,19 @@ function ShotRow({ spec, shot, next, onTake }: {
       )}
       <span className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="truncate text-[15px] font-semibold">{spec.title}</span>
-        <span className={cx("text-xs", status === "error" ? "text-heart" : "text-muted")}>{sub}</span>
+        <span className={cx("text-xs", status === "error" ? "text-heart" : "text-subtle")}>{sub}</span>
       </span>
 
-      {status === "reading" && <Spinner className="size-[18px] text-muted" />}
+      {status === "reading" && <Spinner className="size-[18px] text-subtle" />}
       {status === "done" && (
-        <span aria-label="Captured" className="flex size-[22px] shrink-0 items-center justify-center rounded-full bg-navy text-snow">
+        <span aria-label="Captured" className="flex size-[22px] shrink-0 items-center justify-center rounded-full bg-ink text-white">
           <Check size={13} />
         </span>
       )}
       {status === "error" && <Alert className="shrink-0 text-heart" />}
 
       {shot && status !== "reading" ? (
-        <button type="button" onClick={onTake} className="h-11 shrink-0 px-2.5 text-[13px] font-semibold text-ruth hover:text-ruth-hover">
+        <button type="button" onClick={onTake} className="h-11 shrink-0 px-2.5 text-[13px] font-semibold text-accent-deep hover:text-ink">
           {status === "error" ? "Try again" : "Retake"}
         </button>
       ) : !shot ? (
@@ -157,7 +157,7 @@ function ShotRow({ spec, shot, next, onTake }: {
           aria-label={`Take photo of ${spec.title}`}
           className={cx(
             "flex h-10 shrink-0 items-center rounded-[10px] px-3.5 text-[13px] font-semibold",
-            next ? "bg-ruth text-snow hover:bg-ruth-hover" : "text-ruth hover:bg-quiet",
+            next ? "bg-accent text-white hover:bg-accent-hover" : "text-accent-deep hover:bg-quiet",
           )}
         >
           Take photo

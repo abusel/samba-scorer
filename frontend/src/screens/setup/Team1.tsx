@@ -54,7 +54,7 @@ export default function Team1() {
           </div>
           <Field id="p1" label="Player 1" autoComplete="off" value={t.p1} onChange={(e) => setTeam(0, { p1: e.target.value })} />
           <Field id="p2" label="Player 2" autoComplete="off" value={t.p2} onChange={(e) => setTeam(0, { p2: e.target.value })} />
-          <p className="text-xs leading-[1.4] text-muted">
+          <p className="text-xs leading-[1.4] text-subtle">
             New game? Leave the score at 0. Picking up midway? Enter this team's total so far.
           </p>
           <Footer>

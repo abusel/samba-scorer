@@ -6,7 +6,7 @@ import { Logo, PlayingCard } from "../components/PlayingCard";
 import { Button, cx, Em, Screen, Spinner } from "../components/ui";
 
 const darkInput =
-  "h-[52px] w-full rounded-[10px] border border-mist/24 bg-mist/6 px-3.5 text-base text-snow placeholder:text-faint focus:outline-2 focus:outline-offset-1 focus:outline-sky";
+  "h-[52px] w-full rounded-[10px] border border-line bg-white px-3.5 text-base text-ink placeholder:text-subtle focus:outline-2 focus:outline-offset-1 focus:outline-ink";
 
 export default function SignIn() {
   const [mode, setMode] = useState<"sign-in" | "register">("sign-in");
@@ -44,7 +44,7 @@ export default function SignIn() {
         <h1 className="font-serif text-[30px] leading-[1.2] font-normal tracking-[-0.01em]">
           Every hand, <Em>counted</Em>.
         </h1>
-        <p className="text-[15px] leading-normal text-mist">
+        <p className="text-[15px] leading-normal text-subtle">
           {registering
             ? "Create an account to keep your games and running scores on any phone."
             : "Sign in to keep your games and running scores on any phone."}
@@ -53,7 +53,7 @@ export default function SignIn() {
 
       <form onSubmit={submit} className="flex flex-col gap-2.5 px-6 pt-7" noValidate>
         <div className="flex flex-col gap-1.5">
-          <label htmlFor="email" className="text-[13px] font-semibold text-mist">
+          <label htmlFor="email" className="text-[13px] font-semibold">
             Email
           </label>
           <input
@@ -68,7 +68,7 @@ export default function SignIn() {
           />
         </div>
         <div className="flex flex-col gap-1.5">
-          <label htmlFor="password" className="text-[13px] font-semibold text-mist">
+          <label htmlFor="password" className="text-[13px] font-semibold">
             Password
           </label>
           <input
@@ -85,7 +85,7 @@ export default function SignIn() {
         </div>
 
         {error && (
-          <p role="alert" className="text-sm text-[#FF8A8C]">
+          <p role="alert" className="text-sm text-accent-deep">
             {error}
           </p>
         )}
@@ -94,11 +94,11 @@ export default function SignIn() {
           {auth.isPending ? <Spinner /> : registering ? "Create account" : "Sign in"}
         </Button>
 
-        <p className="pt-2 text-center text-sm text-mist">
+        <p className="pt-2 text-center text-sm text-subtle">
           {registering ? "Already have an account?" : "New here?"}{" "}
           <button
             type="button"
-            className={cx("h-11 px-1 font-semibold text-sky hover:text-mist")}
+            className={cx("h-11 px-1 font-semibold text-accent-deep hover:text-ink")}
             onClick={() => {
               setMode(registering ? "sign-in" : "register");
               auth.reset();
@@ -109,13 +109,13 @@ export default function SignIn() {
         </p>
       </form>
 
-      <p className="mt-auto px-10 pt-6 pb-[calc(30px+env(safe-area-inset-bottom))] text-center text-xs leading-normal text-mist">
+      <p className="mt-auto px-10 pt-6 pb-[calc(30px+env(safe-area-inset-bottom))] text-center text-xs leading-normal text-subtle">
         By continuing, you agree to the{" "}
-        <a href="#terms" className="text-sky hover:text-mist">
+        <a href="#terms" className="text-ink underline hover:text-accent-deep">
           Terms
         </a>{" "}
         and{" "}
-        <a href="#privacy" className="text-sky hover:text-mist">
+        <a href="#privacy" className="text-ink underline hover:text-accent-deep">
           Privacy Policy
         </a>
         .

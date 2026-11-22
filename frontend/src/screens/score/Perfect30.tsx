@@ -38,19 +38,19 @@ export default function Perfect30() {
                 onClick={() => toggle(player.id)}
                 className={cx(
                   "relative flex min-h-32 flex-col items-start gap-3.5 rounded-xl bg-white text-left",
-                  on ? "border-2 border-navy p-[15px]" : "border border-line p-4",
+                  on ? "border-2 border-ink p-[15px]" : "border border-line p-4",
                 )}
               >
                 <Avatar name={player.name} side={teamIndex} size={44} />
                 <span className="flex min-w-0 max-w-full flex-col items-start gap-1">
-                  <span className="max-w-full truncate text-base font-semibold text-navy">{player.name}</span>
-                  <span className="text-xs text-muted">Team {team.name}</span>
+                  <span className="max-w-full truncate text-base font-semibold text-ink">{player.name}</span>
+                  <span className="text-xs text-subtle">Team {team.name}</span>
                 </span>
                 <span
                   aria-hidden="true"
                   className={cx(
                     "absolute top-3 right-3 flex size-[22px] items-center justify-center rounded-md",
-                    on ? "bg-navy text-snow" : "border-[1.5px] border-faint bg-white",
+                    on ? "bg-ink text-white" : "border-[1.5px] border-faint bg-white",
                   )}
                 >
                   {on && <Check size={14} />}

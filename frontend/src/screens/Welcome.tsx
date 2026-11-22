@@ -15,12 +15,12 @@ export default function Welcome() {
     <Screen className="relative">
       <header className="flex h-16 items-center justify-between px-6 pt-5">
         <Logo />
-        <span className="rounded-full border border-mist/18 px-2.5 py-1.5 text-xs text-mist">First to 10,000</span>
+        <span className="rounded-full border border-line bg-white px-2.5 py-1.5 text-xs text-subtle">First to 10,000</span>
       </header>
 
       <div aria-hidden="true" className="relative h-[290px] shrink-0">
-        <div className="absolute top-[26px] left-1/2 size-80 -translate-x-1/2 rounded-full border border-sky/22" />
-        <div className="absolute top-[66px] left-1/2 size-60 -translate-x-1/2 rounded-full border border-sky/12" />
+        <div className="absolute top-[26px] left-1/2 size-80 -translate-x-1/2 rounded-full border border-line" />
+        <div className="absolute top-[66px] left-1/2 size-60 -translate-x-1/2 rounded-full border border-line-soft" />
         <div className="absolute top-[70px] left-1/2 -ml-[42px]">
           {FAN.map((rank, i) => (
             <PlayingCard
@@ -34,18 +34,18 @@ export default function Welcome() {
           ))}
         </div>
         <div className="absolute top-[246px] flex w-full justify-center">
-          <span className="rounded-full bg-mist px-3 py-1.5 text-xs font-semibold text-navy">Samba · 1,500</span>
+          <span className="rounded-full bg-ink px-3 py-1.5 text-xs font-semibold text-white">Samba · 1,500</span>
         </div>
       </div>
 
       <main className="flex flex-col gap-3.5 px-6 pt-[18px]">
-        <p className="text-[13px] font-semibold text-sky">Samba, scored by photo</p>
+        <p className="text-[13px] font-semibold text-accent-deep">Samba, scored by photo</p>
         <h1 className="font-serif text-[34px] leading-[1.18] font-normal tracking-[-0.01em]">
           Snap the table.
           <br />
           We'll do the <Em>math</Em>.
         </h1>
-        <p className="text-[15px] leading-normal text-mist">
+        <p className="text-[15px] leading-normal text-subtle">
           Deal, play, then photograph the hands and melds. Samba Score counts every canasta and keeps the running total.
         </p>
       </main>
@@ -67,7 +67,7 @@ export default function Welcome() {
             signOut();
             navigate("/sign-in", { replace: true });
           }}
-          className="h-11 text-[13px] text-mist hover:text-snow">
+          className="h-11 text-[13px] text-subtle hover:text-ink">
           Sign out
         </button>
       </div>

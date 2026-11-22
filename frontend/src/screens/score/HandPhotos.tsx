@@ -64,7 +64,7 @@ export default function HandPhotos() {
         <h1 className="font-serif text-[28px] leading-[1.2] font-normal tracking-[-0.01em]">
           Photo of <Em>{possessive(active.name)}</Em> hand
         </h1>
-        <p className="text-sm leading-normal text-mist">{relation} Spread the cards face up so every corner shows.</p>
+        <p className="text-sm leading-normal text-subtle">{relation} Spread the cards face up so every corner shows.</p>
       </div>
 
       <Viewfinder shot={shot} name={active.name} />
@@ -85,9 +85,9 @@ export default function HandPhotos() {
           aria-label={shot ? `Retake photo of ${possessive(active.name)} hand` : `Take or choose a photo of ${possessive(active.name)} hand`}
           onClick={() => input.current?.click()}
           disabled={shot?.status === "reading"}
-          className="flex size-[78px] items-center justify-center justify-self-center rounded-full border-4 border-snow disabled:opacity-40"
+          className="flex size-[78px] items-center justify-center justify-self-center rounded-full border-4 border-ink disabled:opacity-40"
         >
-          <span className="size-[62px] rounded-full bg-snow" />
+          <span className="size-[62px] rounded-full bg-accent" />
         </button>
         <PhotoInput ref={input} label={`Photo of ${possessive(active.name)} hand`} onPick={onPick} />
 
@@ -121,7 +121,7 @@ function Viewfinder({ shot, name }: { shot?: Shot<IdentifyHandResponse>; name: s
           : "No photo yet.";
 
   return (
-    <div role="img" aria-label={label} className="relative mx-6 h-[352px] shrink-0 overflow-hidden rounded-[20px] bg-navy-2">
+    <div role="img" aria-label={label} className="relative mx-6 h-[352px] shrink-0 overflow-hidden rounded-[20px] bg-ink shadow-dark">
       {shot && (
         <img
           src={shot.previewUrl}
@@ -130,26 +130,26 @@ function Viewfinder({ shot, name }: { shot?: Shot<IdentifyHandResponse>; name: s
         />
       )}
       {(["top-4 left-4 border-t-3 border-l-3 rounded-tl-[10px]", "top-4 right-4 border-t-3 border-r-3 rounded-tr-[10px]", "bottom-4 left-4 border-b-3 border-l-3 rounded-bl-[10px]", "bottom-4 right-4 border-b-3 border-r-3 rounded-br-[10px]"] as const).map((c) => (
-        <div key={c} aria-hidden="true" className={cx("absolute size-7 border-snow", c)} />
+        <div key={c} aria-hidden="true" className={cx("absolute size-7 border-white", c)} />
       ))}
 
       <div className="absolute top-[30px] flex w-full justify-center px-12">
         {shot?.status === "reading" && (
           <Badge>
-            <Spinner className="size-3 border-[1.5px] text-ruth" />
+            <Spinner className="size-3 border-[1.5px] text-accent" />
             Reading cards…
           </Badge>
         )}
         {shot?.status === "done" && (
           <Badge>
-            <span className="size-2 rounded-full bg-ruth" />
+            <span className="size-2 rounded-full bg-accent" />
             {n} cards found · −{handValue(cards)}
-            {unsure > 0 && <span className="text-heart">· {unsure} unsure</span>}
+            {unsure > 0 && <span className="text-[#B45309]">· {unsure} unsure</span>}
           </Badge>
         )}
         {shot?.status === "error" && (
           <Badge>
-            <span className="size-2 rounded-full bg-heart" />
+            <span className="size-2 rounded-full bg-[#F59E0B]" />
             Couldn't read this one
           </Badge>
         )}
@@ -174,19 +174,19 @@ function Viewfinder({ shot, name }: { shot?: Shot<IdentifyHandResponse>; name: s
 
       {!shot && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-10 text-center">
-          <span className="flex size-14 items-center justify-center rounded-full bg-mist/10 text-mist">
+          <span className="flex size-14 items-center justify-center rounded-full bg-white/10 text-on-ink">
             <Camera size={26} />
           </span>
-          <span className="text-sm text-mist">Tap the shutter to take a photo or choose one from your library.</span>
+          <span className="text-sm text-on-ink">Tap the shutter to take a photo or choose one from your library.</span>
         </div>
       )}
 
       <div className="absolute bottom-10 flex w-full justify-center px-10 text-center">
-        <span className="text-xs text-mist">
+        <span className="text-xs text-on-ink">
           {shot?.status === "error"
             ? shot.error?.message
             : shot?.status === "done"
-              ? (shot.result?.notes ?? (unsure ? "Cards outlined in red were hard to read. Retake if they look wrong." : "Looks good."))
+              ? (shot.result?.notes ?? (unsure ? "Cards with an amber outline were hard to read. Retake if they look wrong." : "Looks good."))
               : shot?.status === "reading"
                 ? "This takes a few seconds."
                 : null}
@@ -198,7 +198,7 @@ function Viewfinder({ shot, name }: { shot?: Shot<IdentifyHandResponse>; name: s
 
 function Badge({ children }: { children: React.ReactNode }) {
   return (
-    <span className="flex items-center gap-2 rounded-full bg-snow py-[7px] pr-3 pl-2.5 text-[13px] font-semibold text-navy">
+    <span className="flex items-center gap-2 rounded-full bg-white py-[7px] pr-3 pl-2.5 text-[13px] font-semibold text-ink">
       {children}
     </span>
   );
@@ -219,13 +219,13 @@ function PlayerChip({ player, side, active, status, onClick }: {
       onClick={onClick}
       className={cx(
         "flex h-8 items-center gap-1.5 rounded-full pr-3 pl-1 text-[13px] font-semibold",
-        active ? "bg-snow text-navy" : "border border-mist/20 text-mist",
+        active ? "bg-ink text-white" : "border border-line bg-white text-subtle",
       )}
     >
       <span
         className={cx(
           "flex size-6 items-center justify-center rounded-full text-[11px]",
-          status === "done" ? "bg-sky text-navy" : active ? (side === 0 ? "bg-ruth text-snow" : "bg-mist text-navy") : "bg-mist/16 text-mist",
+          status === "done" ? "bg-accent text-white" : active ? (side === 0 ? "bg-accent text-white" : "bg-soft text-ink") : "bg-soft text-subtle",
         )}
       >
         {status === "done" ? <Check size={12} /> : player.name[0]?.toUpperCase()}
@@ -247,13 +247,13 @@ function RoundAction({ label, children, className, primary, ...rest }: {
         aria-label={label}
         className={cx(
           "flex size-[52px] items-center justify-center rounded-full disabled:opacity-35",
-          primary ? "bg-ruth text-snow shadow-cta" : "border border-mist/22 bg-mist/8 text-snow",
+          primary ? "bg-accent text-white shadow-cta" : "border border-line bg-white text-ink",
         )}
         {...rest}
       >
         {children}
       </button>
-      <span aria-hidden="true" className="text-xs text-mist">
+      <span aria-hidden="true" className="text-xs text-subtle">
         {label}
       </span>
     </div>

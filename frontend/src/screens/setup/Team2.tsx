@@ -82,8 +82,8 @@ export default function Team2() {
                     aria-pressed={on}
                     onClick={() => setDealer(i)}
                     className={cx(
-                      "flex h-12 items-center gap-2.5 rounded-[10px] bg-white text-left text-[15px] font-semibold text-navy",
-                      on ? "border-2 border-navy px-[11px]" : "border border-line px-3",
+                      "flex h-12 items-center gap-2.5 rounded-[10px] bg-white text-left text-[15px] font-semibold text-ink",
+                      on ? "border-2 border-ink px-[11px]" : "border border-line px-3",
                     )}
                   >
                     <Avatar name={d.name} side={d.side} size={26} />

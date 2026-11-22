@@ -32,17 +32,17 @@ export default function WentOut() {
                 onClick={() => update((d) => ({ ...d, wentOut: player.id }))}
                 className={cx(
                   "flex h-[72px] w-full items-center gap-3.5 rounded-xl bg-white text-left",
-                  on ? "border-2 border-navy px-[15px]" : "border border-line px-4",
+                  on ? "border-2 border-ink px-[15px]" : "border border-line px-4",
                 )}
               >
                 <Avatar name={player.name} side={teamIndex} />
                 <span className="flex min-w-0 flex-1 flex-col items-start gap-1">
-                  <span className="max-w-full truncate text-base font-semibold text-navy">{player.name}</span>
-                  <span className="text-xs text-muted">Team {team.name}</span>
+                  <span className="max-w-full truncate text-base font-semibold text-ink">{player.name}</span>
+                  <span className="text-xs text-subtle">Team {team.name}</span>
                 </span>
                 {on ? (
-                  <span aria-hidden="true" className="flex size-[22px] items-center justify-center rounded-full bg-navy">
-                    <span className="size-2 rounded-full bg-snow" />
+                  <span aria-hidden="true" className="flex size-[22px] items-center justify-center rounded-full bg-ink">
+                    <span className="size-2 rounded-full bg-white" />
                   </span>
                 ) : (
                   <span aria-hidden="true" className="size-[22px] rounded-full border-[1.5px] border-faint" />

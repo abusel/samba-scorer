@@ -14,7 +14,7 @@ export function PlayingCard({ rank, suit, size = "md", className, style, ring }:
   size?: keyof typeof SIZES;
   className?: string;
   style?: React.CSSProperties;
-  /** "found" = blue outline, "unsure" = dashed red outline. */
+  /** "found" = red outline (design), "unsure" = amber double ring. */
   ring?: "found" | "unsure";
 }) {
   const s = SIZES[size];
@@ -22,15 +22,15 @@ export function PlayingCard({ rank, suit, size = "md", className, style, ring }:
   const pip = suit ? SUIT_GLYPH[suit] : "★";
   return (
     <div
-      className={cx("absolute rounded-md bg-white font-serif shadow-card", isRed(suit) ? "text-heart" : "text-navy", className)}
+      className={cx("absolute rounded-md border border-line bg-white font-serif shadow-card", isRed(suit) ? "text-heart" : "text-ink", className)}
       style={{
         width: s.w,
         height: s.h,
         boxShadow:
           ring === "found"
-            ? "0 0 0 2px #6E9BF0, 0 14px 24px -12px rgba(0,0,0,0.8)"
+            ? "0 0 0 2px #D7263D, 0 14px 24px -12px rgba(0,0,0,0.8)"
             : ring === "unsure"
-              ? "0 0 0 2px #FAFAFA, 0 0 0 4px #D4292C, 0 14px 24px -12px rgba(0,0,0,0.8)"
+              ? "0 0 0 2px #FFFFFF, 0 0 0 4px #F59E0B, 0 14px 24px -12px rgba(0,0,0,0.8)"
               : undefined,
         ...style,
       }}
@@ -56,7 +56,7 @@ export function Logo() {
     <div className="flex items-center gap-2.5">
       <span
         aria-hidden="true"
-        className="flex size-[30px] items-center justify-center rounded-lg bg-snow text-[17px] leading-none text-heart"
+        className="flex size-[30px] items-center justify-center rounded-lg border border-line bg-white text-[17px] leading-none text-heart"
       >
         {SUIT_GLYPH.hearts}
       </span>

@@ -1,0 +1,35 @@
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    database_url: str = "postgresql+asyncpg://samba:samba@localhost:5440/samba"
+
+    # Auth
+    jwt_secret: SecretStr
+    jwt_algorithm: str = "HS256"
+    access_token_ttl_minutes: int = 60 * 24 * 7
+
+    # LLM
+    anthropic_api_key: SecretStr | None = None  # falls back to the SDK's own credential resolution
+    llm_model: str = "claude-opus-5-5"
+    llm_effort: Literal["low", "medium", "high", "xhigh", "max"] = "high"
+    llm_max_tokens: int = 16000
+    llm_timeout_seconds: float = 120.0
+
+    # Credits
+    signup_bonus_credits: int = 0
+    identify_hand_credit_cost: int = 0
+
+    # Uploads
+    max_upload_bytes: int = 20 * 1024 * 1024
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()  # type: ignore[call-arg]

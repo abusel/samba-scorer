@@ -1,0 +1,20 @@
+from fastapi import FastAPI
+
+from app.api import auth, credits, hands
+from app.errors import AppError, app_error_handler
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(title="Samba Scorer API", version="0.1.0")
+    app.add_exception_handler(AppError, app_error_handler)
+    for module in (auth, credits, hands):
+        app.include_router(module.router, prefix="/api/v1")
+
+    @app.get("/health", tags=["meta"])
+    async def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    return app
+
+
+app = create_app()

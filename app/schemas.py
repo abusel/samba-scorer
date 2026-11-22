@@ -1,0 +1,73 @@
+"""Request/response models for the HTTP API."""
+
+import uuid
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
+
+from app.llm.identify_hand import IdentifiedCard
+
+
+class RegisterRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=128)
+
+
+class LoginRequest(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+    expires_in: int
+
+
+class UserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    email: str
+    is_admin: bool
+    credit_balance: int
+    created_at: datetime
+
+
+class CreditTransactionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    amount: int
+    balance_after: int
+    reason: str
+    llm_job_id: uuid.UUID | None
+    note: str | None
+    created_at: datetime
+
+
+class CreditsOut(BaseModel):
+    balance: int
+    transactions: list[CreditTransactionOut]
+
+
+class AdminGrantRequest(BaseModel):
+    email: EmailStr
+    amount: int = Field(gt=0, le=1_000_000)
+    note: str | None = Field(default=None, max_length=500)
+
+
+class AdminGrantResponse(BaseModel):
+    user_id: uuid.UUID
+    balance: int
+
+
+class IdentifyHandResponse(BaseModel):
+    job_id: uuid.UUID
+    cards: list[IdentifiedCard]
+    card_count: int
+    low_confidence_count: int
+    notes: str | None
+    credits_charged: int
+    credit_balance: int

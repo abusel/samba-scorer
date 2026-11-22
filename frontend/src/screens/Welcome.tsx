@@ -1,0 +1,76 @@
+import { useNavigate } from "react-router";
+import { useGames, useSignOut } from "../api/hooks";
+import { Logo, PlayingCard } from "../components/PlayingCard";
+import { Button, Em, LinkButton, Screen } from "../components/ui";
+
+const FAN = ["4", "5", "6", "7", "8", "9", "10"] as const;
+
+export default function Welcome() {
+  const games = useGames();
+  const signOut = useSignOut();
+  const navigate = useNavigate();
+  const active = games.data?.find((g) => g.status === "active");
+
+  return (
+    <Screen className="relative">
+      <header className="flex h-16 items-center justify-between px-6 pt-5">
+        <Logo />
+        <span className="rounded-full border border-mist/18 px-2.5 py-1.5 text-xs text-mist">First to 10,000</span>
+      </header>
+
+      <div aria-hidden="true" className="relative h-[290px] shrink-0">
+        <div className="absolute top-[26px] left-1/2 size-80 -translate-x-1/2 rounded-full border border-sky/22" />
+        <div className="absolute top-[66px] left-1/2 size-60 -translate-x-1/2 rounded-full border border-sky/12" />
+        <div className="absolute top-[70px] left-1/2 -ml-[42px]">
+          {FAN.map((rank, i) => (
+            <PlayingCard
+              key={rank}
+              rank={rank}
+              suit="hearts"
+              size="lg"
+              className="origin-[50%_190%]"
+              style={{ transform: `rotate(${(i - 3) * 10}deg)` }}
+            />
+          ))}
+        </div>
+        <div className="absolute top-[246px] flex w-full justify-center">
+          <span className="rounded-full bg-mist px-3 py-1.5 text-xs font-semibold text-navy">Samba · 1,500</span>
+        </div>
+      </div>
+
+      <main className="flex flex-col gap-3.5 px-6 pt-[18px]">
+        <p className="text-[13px] font-semibold text-sky">Samba, scored by photo</p>
+        <h1 className="font-serif text-[34px] leading-[1.18] font-normal tracking-[-0.01em]">
+          Snap the table.
+          <br />
+          We'll do the <Em>math</Em>.
+        </h1>
+        <p className="text-[15px] leading-normal text-mist">
+          Deal, play, then photograph the hands and melds. Samba Score counts every canasta and keeps the running total.
+        </p>
+      </main>
+
+      <div className="mt-auto flex flex-col gap-2.5 px-6 pt-6 pb-[calc(32px+env(safe-area-inset-bottom))]">
+        <LinkButton to="/new/team-1" className="h-[54px]">
+          Start a new game
+        </LinkButton>
+        <Button
+          variant="ghost"
+          className="h-[54px]"
+          onClick={() => navigate(active ? `/games/${active.id}/deal` : "/new/team-1?resume=1")}
+        >
+          Resume a game
+        </Button>
+        <button
+          type="button"
+          onClick={() => {
+            signOut();
+            navigate("/sign-in", { replace: true });
+          }}
+          className="h-11 text-[13px] text-mist hover:text-snow">
+          Sign out
+        </button>
+      </div>
+    </Screen>
+  );
+}

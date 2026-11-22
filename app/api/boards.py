@@ -1,19 +1,21 @@
-"""Board scans: read the melds on the table from one or more photos.
+"""Board scans: read each team's open melds and scoring piles from one or more photos.
 
 POST /boards                    first photo -> creates the scan, charges once, returns the reading
 POST /boards/{id}/photos        another photo -> re-reads all photos together, returns the merged reading
 GET  /boards/{id}               latest reading
 
-When a reading is incomplete (melds cut off or covered), status is "needs_more_photos" and
-`missing_areas` tells the player where to take the next photo. At the photo cap the status
-becomes "incomplete" and the remaining gaps are left for follow-up questions.
+Every photo says which team's seat it was taken from (`taken_from_team`), which is how the
+model tells the teams apart. When a reading is incomplete (cards cut off or covered), status
+is "needs_more_photos" and `photo_requests` says whose cards are missing and from which
+team's side to take the next photo. At the photo cap the status becomes "incomplete" and the
+remaining gaps are left for follow-up questions.
 """
 
 import uuid
 from typing import Annotated
 
 import anthropic
-from fastapi import APIRouter, Depends, File, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,10 +25,10 @@ from app.config import Settings, get_settings
 from app.deps import CurrentUser, SessionDep
 from app.errors import AppError, ErrorResponse
 from app.llm.client import LlmOptions, get_anthropic_client
-from app.llm.identify_board import BoardReading, identify_board
+from app.llm.identify_board import BoardReading, PhotoRequest, TeamKey, identify_board
 from app.llm.images import PreparedImage
 from app.models import BoardScan, BoardScanPhoto, BoardScanStatus, LlmJobKind, User
-from app.schemas import BoardScanResponse
+from app.schemas import BoardScanResponse, PhotoRequestOut, TeamBoardOut
 from app.services import jobs
 
 router = APIRouter(tags=["boards"])
@@ -47,28 +49,41 @@ _ERROR_RESPONSES = {
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 ClientDep = Annotated[anthropic.AsyncAnthropic, Depends(get_anthropic_client)]
-ImageUpload = Annotated[UploadFile, File(description="Photo of the table showing the melds")]
+ImageUpload = Annotated[UploadFile, File(description="Photo of the table showing the melds and scoring piles")]
+TakenFrom = Annotated[TeamKey, Form(description='Which team\'s seat the photo was taken from: "A" or "B"')]
+TeamName = Annotated[str, Form(min_length=1, max_length=40)]
 
 
 @router.post(
     "/boards", response_model=BoardScanResponse, status_code=status.HTTP_201_CREATED, responses=_ERROR_RESPONSES
 )
 async def create_board_scan(
-    user: CurrentUser, session: SessionDep, settings: SettingsDep, client: ClientDep, image: ImageUpload
+    user: CurrentUser,
+    session: SessionDep,
+    settings: SettingsDep,
+    client: ClientDep,
+    image: ImageUpload,
+    taken_from_team: TakenFrom,
+    team_a_name: TeamName = "Team A",
+    team_b_name: TeamName = "Team B",
 ) -> BoardScanResponse:
     prepared = await read_image_upload(image, settings)
 
-    scan = BoardScan(user_id=user.id, status=BoardScanStatus.NEEDS_MORE_PHOTOS)
+    scan = BoardScan(
+        user_id=user.id,
+        status=BoardScanStatus.NEEDS_MORE_PHOTOS,
+        team_names={"A": team_a_name.strip(), "B": team_b_name.strip()},
+    )
     session.add(scan)
     await session.flush()
-    session.add(_photo_row(scan.id, 0, prepared))
+    session.add(_photo_row(scan.id, 0, prepared, taken_from_team))
     # The scan is charged once, on its first photo; later photos are free up to the cap.
     job = await jobs.start_job(
         session,
         user_id=user.id,
         kind=LlmJobKind.IDENTIFY_BOARD,
         model=settings.llm_model,
-        input_meta={"photos": [prepared.meta()]},
+        input_meta={"photos": [{**prepared.meta(), "taken_from_team": taken_from_team}]},
         cost=settings.board_scan_credit_cost,
         board_scan_id=scan.id,
     )
@@ -78,7 +93,10 @@ async def create_board_scan(
         scan.status = BoardScanStatus.FAILED
 
     result = await jobs.run_job(
-        session, job, identify_board(client, [prepared], LlmOptions.from_settings(settings)), cleanup=mark_failed
+        session,
+        job,
+        identify_board(client, [(prepared, taken_from_team)], LlmOptions.from_settings(settings)),
+        cleanup=mark_failed,
     )
     reading = result.parsed
     jobs.record_result(job, reading)
@@ -100,6 +118,7 @@ async def add_board_photo(
     settings: SettingsDep,
     client: ClientDep,
     image: ImageUpload,
+    taken_from_team: TakenFrom,
 ) -> BoardScanResponse:
     scan = await _load_scan(session, user, scan_id)
     if scan.status == BoardScanStatus.FAILED:
@@ -111,15 +130,15 @@ async def add_board_photo(
         )
 
     prepared = await read_image_upload(image, settings)
-    photos = [_to_prepared(p) for p in existing] + [prepared]
-    new_photo = _photo_row(scan.id, len(existing), prepared)
+    photos = [(_to_prepared(p), p.taken_from_team) for p in existing] + [(prepared, taken_from_team)]
+    new_photo = _photo_row(scan.id, len(existing), prepared, taken_from_team)
     session.add(new_photo)
     job = await jobs.start_job(
         session,
         user_id=user.id,
         kind=LlmJobKind.IDENTIFY_BOARD,
         model=settings.llm_model,
-        input_meta={"photos": [p.meta() for p in photos]},
+        input_meta={"photos": [{**p.meta(), "taken_from_team": team} for p, team in photos]},
         cost=0,
         board_scan_id=scan.id,
     )
@@ -174,17 +193,45 @@ async def _response(
 ) -> BoardScanResponse:
     await session.refresh(user)
     reading = BoardReading.model_validate(scan.result)
+    names = scan.team_names
     return BoardScanResponse(
         scan_id=scan.id,
         status=scan.status,  # type: ignore[arg-type]
         photo_count=photo_count,
         max_photos=settings.board_scan_max_photos,
         can_add_photo=photo_count < settings.board_scan_max_photos,
-        areas=reading.areas,
-        missing_areas=reading.missing_areas,
+        teams=[
+            TeamBoardOut(key="A", name=names["A"], **reading.team_a.model_dump()),
+            TeamBoardOut(key="B", name=names["B"], **reading.team_b.model_dump()),
+        ],
+        unassigned=reading.unassigned,
+        photo_requests=[_photo_request_out(r, names) for r in reading.photo_requests],
         notes=reading.notes,
         credit_balance=user.credit_balance,
     )
+
+
+_ZONE_TEXT = {
+    "open_melds": "open melds",
+    "scoring_piles": "scoring piles",
+    "red_threes": "red threes",
+    "table": "side of the table",
+}
+
+
+def _photo_request_out(r: PhotoRequest, names: dict[str, str]) -> PhotoRequestOut:
+    team_name = names[r.team] if r.team else None
+    from_name = names[r.shoot_from_team] if r.shoot_from_team else None
+    if team_name:
+        what = f"{team_name}'s {_ZONE_TEXT[r.zone]}"
+    else:
+        what = "the table" if r.zone == "table" else f"the {_ZONE_TEXT[r.zone]}"
+    where = f" from {from_name}'s side of the table" if from_name else ""
+    reason = r.reason.strip()
+    if reason and reason[-1] not in ".!?":
+        reason += "."
+    message = f"{reason} Take another photo of {what}{where}.".strip()
+    return PhotoRequestOut(**r.model_dump(), team_name=team_name, shoot_from_team_name=from_name, message=message)
 
 
 async def _load_scan(session: AsyncSession, user: User, scan_id: uuid.UUID) -> BoardScan:
@@ -201,10 +248,11 @@ async def _load_photos(session: AsyncSession, scan_id: uuid.UUID) -> list[BoardS
     return list(rows)
 
 
-def _photo_row(scan_id: uuid.UUID, position: int, img: PreparedImage) -> BoardScanPhoto:
+def _photo_row(scan_id: uuid.UUID, position: int, img: PreparedImage, taken_from_team: str) -> BoardScanPhoto:
     return BoardScanPhoto(
         board_scan_id=scan_id,
         position=position,
+        taken_from_team=taken_from_team,
         media_type=img.media_type,
         data=img.data,
         sha256=img.sha256,

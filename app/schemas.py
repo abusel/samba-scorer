@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from app.llm.card_schema import ReadCard
-from app.llm.identify_board import MeldArea
+from app.llm.identify_board import PhotoRequest, TeamCards, TeamKey, UnassignedCards
 
 
 class RegisterRequest(BaseModel):
@@ -74,14 +74,29 @@ class IdentifyHandResponse(BaseModel):
     credit_balance: int
 
 
+class TeamBoardOut(TeamCards):
+    key: TeamKey
+    name: str
+
+
+class PhotoRequestOut(PhotoRequest):
+    team_name: str | None
+    shoot_from_team_name: str | None
+    # Ready to show the player, e.g. "The piles along the bottom edge are cut off.
+    # Take another photo of Us's scoring piles from Us's side of the table."
+    message: str
+
+
 class BoardScanResponse(BaseModel):
     scan_id: uuid.UUID
     status: Literal["complete", "needs_more_photos", "incomplete"]
     photo_count: int
     max_photos: int
     can_add_photo: bool
-    areas: list[MeldArea]
+    teams: list[TeamBoardOut]
+    # Cards the model couldn't attribute to a team; the app should ask the player.
+    unassigned: list[UnassignedCards]
     # When status isn't "complete": what's missing and where to take the next photo.
-    missing_areas: list[str]
+    photo_requests: list[PhotoRequestOut]
     notes: str | None
     credit_balance: int

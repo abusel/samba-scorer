@@ -122,6 +122,8 @@ class BoardScan(Base):
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     status: Mapped[str] = mapped_column(String(32))
+    # Display names for the two teams, keyed "A" and "B".
+    team_names: Mapped[dict[str, str]] = mapped_column(JSONB)
     # Latest merged reading across all photos (BoardReading JSON).
     result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -142,6 +144,8 @@ class BoardScanPhoto(Base):
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     board_scan_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("board_scans.id", ondelete="CASCADE"), index=True)
     position: Mapped[int]  # 0-based order the photos were taken in
+    # Which team's seat the photo was taken from ("A" or "B"); tells the model whose cards are where.
+    taken_from_team: Mapped[str] = mapped_column(String(1))
     media_type: Mapped[str] = mapped_column(String(32))
     data: Mapped[bytes] = mapped_column(LargeBinary)
     sha256: Mapped[str] = mapped_column(String(64))

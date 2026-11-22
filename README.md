@@ -65,21 +65,30 @@ automatically on any non-200 outcome.
 
 ## Board scans
 
-One photo often can't show the whole table, so a board scan is built up from several:
+A board scan reads each team's **open melds** (canastas on one side, sambas on the other),
+**scoring piles** (completed melds squared up, only the top card visible: 1000-point
+samba / sevens / wild piles, 500-point clean canastas, dirty canastas) and **red threes**.
 
-1. `POST /boards` with the first photo. The scan is charged once (`BOARD_SCAN_CREDIT_COST`).
-2. If melds are cut off or covered, `status` is `needs_more_photos` and `missing_areas` says
-   what's missing and where to take the next photo.
-3. `POST /boards/{id}/photos` with the next photo (free). The model sees every photo so far
-   and merges them, counting each physical meld once.
+Every photo carries `taken_from_team` (`A` or `B`): the team whose seat it was taken from.
+Partners sit across, so that team is near/far in the photo and the other team is
+left/right. That's how the model assigns cards to teams. Clusters it can't attribute
+come back in `unassigned` with a location, for the app to ask about.
+
+1. `POST /boards` (multipart: `image`, `taken_from_team`, optional `team_a_name`,
+   `team_b_name`). Charged once (`BOARD_SCAN_CREDIT_COST`).
+2. If anything is cut off or covered, `status` is `needs_more_photos` and each entry in
+   `photo_requests` has `team`, `zone` (`scoring_piles` / `open_melds` / `red_threes` /
+   `table`), `shoot_from_team`, the team names, and a ready-to-show `message`, e.g.
+   *"The piles along the bottom edge are cut off. Take another photo of Us's scoring
+   piles from Us's side of the table."*
+3. `POST /boards/{id}/photos` (`image`, `taken_from_team`) is free. The model sees every
+   photo so far and merges them, counting each meld and pile once.
 4. Stops at `complete`, or at `incomplete` once `BOARD_SCAN_MAX_PHOTOS` is reached; the
    remaining gaps are left for follow-up questions.
 
-The reading groups melds into `areas` (clusters on the table, labelled A, B, ...). Each meld
-has `kind` (`canasta` / `samba` / `wild_canasta` / `unclear`), `rank` or `suit`, its visible
-`cards`, and `stacked` / `cut_off` flags. Which team owns an area isn't knowable from a
-photo, so that's a follow-up question. A photo that can't be used is discarded and the
-scan keeps its previous reading. Photos are stored in Postgres for now.
+A pile's contents (card count, how many wilds) can't be seen in a photo; that's for the
+follow-up questions. A photo that can't be used is discarded and the scan keeps its
+previous reading. Photos are stored in Postgres for now.
 
 ## Layout
 

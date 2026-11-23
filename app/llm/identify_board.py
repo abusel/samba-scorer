@@ -38,8 +38,9 @@ containing wild cards.
   - "wild_canasta": a meld made only of wild cards (jokers and 2s).
   - A 2 that is the natural next card in a same-suit sequence (for example A-2-3 of \
 hearts) is part of a samba; a 2 in a set of another rank is a wild card in a canasta.
-- Red threes (3 of hearts, 3 of diamonds) are laid face up near a team's cards on their \
-own and are not part of any meld.
+- Red threes (3 of hearts, 3 of diamonds) are not melded. Each team keeps its red threes \
+in their own squared pile, with a red three on top, separate from the scoring piles. A \
+red-three pile can hold any number of cards; it is never one of the 7-card scoring piles.
 
 How each team lays out its cards:
 - Open melds area: melds still being built, spread out so each card's corner index \
@@ -59,13 +60,13 @@ Which team is which:
 players sit nearest the camera and directly across (far side); the other team's players \
 sit to the camera's left and right. Cards sitting in front of a player belong to that \
 player's team.
-- Assign every open meld, scoring pile and red three to Team A or Team B. If a cluster \
+- Assign every open meld, scoring pile and red-three pile to Team A or Team B. If a cluster \
 of cards can't be attributed confidently (for example it sits in a corner between two \
 seats), put it in "unassigned" with a description of where it is instead of guessing.
 
 Ignore: the draw pile, the discard pile and its holder, card racks or holders and the \
 cards in them, players' hands, score sheets and anything else that isn't a meld, a \
-scoring pile or a red three.
+scoring pile or a red-three pile.
 
 Multiple photos:
 - You may get several photos of the same table from different seats or angles, numbered \
@@ -78,10 +79,13 @@ visible card. List samba cards in sequence order. If a card is partly hidden or 
 ambiguous, give your best reading with confidence "low" rather than leaving it out.
 - Set cut_off=true on a meld or pile that runs outside every photo's frame or is covered \
 in every photo, so it may be missing cards or its top card can't be read.
+- For each team, report whether you see its red-three pile. You can't count the cards \
+in it; the player will be asked.
 
 Completeness and photo requests:
-- complete=true only if every open meld, scoring pile and red three of both teams is \
-fully visible and readable across the photos.
+- complete=true only if every open meld, scoring pile and red-three pile of both teams \
+is fully visible and readable across the photos. A team simply having no red-three pile \
+is fine; don't request a photo just to look for one.
 - Otherwise complete=false, and photo_requests lists each gap: whose cards (team, or \
 null if unknown), which zone, which team's side of the table the next photo should be \
 taken from to see it best (or null if anywhere works), and a short reason describing \
@@ -123,17 +127,22 @@ class LlmPile(BaseModel):
     photos: list[int] = Field(description="1-based numbers of the photos this appears in.")
 
 
+class LlmRedThreePile(BaseModel):
+    cut_off: bool = Field(description="Partly outside the frame or covered in every photo.")
+    photos: list[int] = Field(description="1-based numbers of the photos this appears in.")
+
+
 class LlmTeamCards(BaseModel):
     open_melds: list[LlmMeld]
     scoring_piles: list[LlmPile]
-    red_threes: list[LlmCard]
+    red_three_pile: LlmRedThreePile | None = Field(description="The team's red-three pile; null if none is seen.")
 
 
 class LlmUnassigned(BaseModel):
     location: str = Field(description="Where this cluster is, relative to photo 1's frame and nearby landmarks.")
     open_melds: list[LlmMeld]
     scoring_piles: list[LlmPile]
-    red_threes: list[LlmCard]
+    red_three_pile: LlmRedThreePile | None
 
 
 class LlmPhotoRequest(BaseModel):
@@ -174,16 +183,27 @@ class Pile(BaseModel):
     photos: list[int]
 
 
+class RedThreePile(BaseModel):
+    """Seen on the table; how many red threes it holds is asked, not read."""
+
+    cut_off: bool
+    photos: list[int]
+
+
 class TeamCards(BaseModel):
     open_melds: list[Meld] = []
     scoring_piles: list[Pile] = []
-    red_threes: list[ReadCard] = []
+    red_three_pile: RedThreePile | None = None
 
     def is_empty(self) -> bool:
-        return not (self.open_melds or self.scoring_piles or self.red_threes)
+        return not (self.open_melds or self.scoring_piles or self.red_three_pile)
 
     def has_cut_off(self) -> bool:
-        return any(m.cut_off for m in self.open_melds) or any(p.cut_off for p in self.scoring_piles)
+        return (
+            any(m.cut_off for m in self.open_melds)
+            or any(p.cut_off for p in self.scoring_piles)
+            or bool(self.red_three_pile and self.red_three_pile.cut_off)
+        )
 
 
 class UnassignedCards(TeamCards):
@@ -220,11 +240,11 @@ def build_content(photos: list[tuple[PreparedImage, TeamKey]]) -> list[dict]:
         )
         content.append(photo.content_block())
     if len(photos) == 1:
-        instruction = "Read every open meld, scoring pile and red three on the table in this photo."
+        instruction = "Read every open meld, scoring pile and red-three pile on the table in this photo."
     else:
         instruction = (
             f"These {len(photos)} photos show the same table. Merge them and read every open meld, "
-            "scoring pile and red three, reporting each one once."
+            "scoring pile and red-three pile, reporting each one once."
         )
     content.append({"type": "text", "text": instruction})
     return content
@@ -302,7 +322,11 @@ def _team(t: LlmTeamCards | LlmUnassigned, photo_count: int) -> TeamCards:
             )
             for p in t.scoring_piles
         ],
-        red_threes=[to_read_card(c) for c in t.red_threes],
+        red_three_pile=(
+            RedThreePile(cut_off=t.red_three_pile.cut_off, photos=_photos(t.red_three_pile.photos, photo_count))
+            if t.red_three_pile
+            else None
+        ),
     )
 
 

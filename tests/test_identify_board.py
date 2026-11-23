@@ -9,6 +9,7 @@ from app.llm.identify_board import (
     LlmMeld,
     LlmPhotoRequest,
     LlmPile,
+    LlmRedThreePile,
     LlmTeamCards,
     LlmUnassigned,
     build_content,
@@ -33,8 +34,11 @@ def pile(category, top, *, cut_off=False, photos=(1,)) -> LlmPile:
     return LlmPile(category=category, top_card=top, cut_off=cut_off, photos=list(photos))
 
 
-def team(open_melds=(), piles=(), red_threes=()) -> LlmTeamCards:
-    return LlmTeamCards(open_melds=list(open_melds), scoring_piles=list(piles), red_threes=list(red_threes))
+def team(open_melds=(), piles=(), red_three_pile=None) -> LlmTeamCards:
+    return LlmTeamCards(open_melds=list(open_melds), scoring_piles=list(piles), red_three_pile=red_three_pile)
+
+
+RED_THREES = LlmRedThreePile(cut_off=False, photos=[1])
 
 
 def empty_output(outcome: str, notes: str | None = None) -> IdentifyBoardLlmOutput:
@@ -67,7 +71,7 @@ REQUEST = LlmPhotoRequest(
 def first_photo_reading() -> IdentifyBoardLlmOutput:
     return IdentifyBoardLlmOutput(
         outcome="identified",
-        team_a=team(A_OPEN, CUT_PILES, [card("3", "hearts")]),
+        team_a=team(A_OPEN, CUT_PILES, RED_THREES),
         team_b=team(B_OPEN),
         unassigned=[],
         complete=False,
@@ -84,7 +88,7 @@ def merged_reading() -> IdentifyBoardLlmOutput:
     ]
     return IdentifyBoardLlmOutput(
         outcome="identified",
-        team_a=team(A_OPEN, piles, [card("3", "hearts")]),
+        team_a=team(A_OPEN, piles, RED_THREES),
         team_b=team(B_OPEN),
         unassigned=[],
         complete=True,
@@ -134,7 +138,8 @@ async def test_cut_off_scoring_piles_request_a_photo_then_complete(client, auth_
         "cut_off": True,
         "photos": [1],
     }
-    assert us["red_threes"] == [{"rank": "3", "suit": "hearts", "confidence": "high"}]
+    assert us["red_three_pile"] == {"cut_off": False, "photos": [1]}
+    assert them["red_three_pile"] is None
     assert them["open_melds"][0]["cards"][0] == {"rank": "JOKER", "suit": None, "confidence": "high"}
 
     [req] = first["photo_requests"]
@@ -264,8 +269,8 @@ def test_normalize_keeps_unassigned_and_cleans_fields():
     )
     out = merged_reading()
     out.unassigned = [
-        LlmUnassigned(location="Bottom-left corner", open_melds=[odd], scoring_piles=[], red_threes=[]),
-        LlmUnassigned(location="Nothing here", open_melds=[], scoring_piles=[], red_threes=[]),
+        LlmUnassigned(location="Bottom-left corner", open_melds=[odd], scoring_piles=[], red_three_pile=None),
+        LlmUnassigned(location="Nothing here", open_melds=[], scoring_piles=[], red_three_pile=None),
     ]
     reading = normalize(out, photo_count=2)
     [u] = reading.unassigned  # empty cluster dropped
@@ -279,3 +284,19 @@ def test_normalize_identified_but_empty_is_unreadable():
     out.complete = True
     reading = normalize(out, photo_count=1)
     assert reading.outcome == "unreadable"
+
+
+def test_cut_off_red_three_pile_blocks_complete():
+    out = merged_reading()
+    out.team_b = team(B_OPEN, [], LlmRedThreePile(cut_off=True, photos=[1, 9]))
+    reading = normalize(out, photo_count=2)
+    assert reading.complete is False
+    assert reading.team_b.red_three_pile.photos == [1]
+
+
+def test_red_three_pile_alone_counts_as_unassigned_content():
+    out = merged_reading()
+    out.unassigned = [
+        LlmUnassigned(location="Near the discard holder", open_melds=[], scoring_piles=[], red_three_pile=RED_THREES)
+    ]
+    assert len(normalize(out, photo_count=2).unassigned) == 1

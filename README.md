@@ -67,7 +67,9 @@ automatically on any non-200 outcome.
 
 A board scan reads each team's **open melds** (canastas on one side, sambas on the other),
 **scoring piles** (completed melds squared up, only the top card visible: 1000-point
-samba / sevens / wild piles, 500-point clean canastas, dirty canastas) and **red threes**.
+samba / sevens / wild piles, 500-point clean canastas, dirty canastas) and whether it
+has a **red-three pile** (red threes are kept in their own squared pile, so the count is
+asked, not read).
 
 Every photo carries `taken_from_team` (`A` or `B`): the team whose seat it was taken from.
 Partners sit across, so that team is near/far in the photo and the other team is
@@ -86,8 +88,8 @@ come back in `unassigned` with a location, for the app to ask about.
 4. Stops at `complete`, or at `incomplete` once `BOARD_SCAN_MAX_PHOTOS` is reached; the
    remaining gaps are left for follow-up questions.
 
-A pile's contents (card count, how many wilds) can't be seen in a photo; that's for the
-follow-up questions. A photo that can't be used is discarded and the scan keeps its
+A pile's contents (card count, how many wilds, how many red threes) can't be seen in a
+photo; that's for the follow-up questions. A photo that can't be used is discarded and the scan keeps its
 previous reading. Photos are stored in Postgres for now.
 
 ## Layout

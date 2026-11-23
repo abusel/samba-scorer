@@ -214,7 +214,7 @@ async def _response(
 _ZONE_TEXT = {
     "open_melds": "open melds",
     "scoring_piles": "scoring piles",
-    "red_threes": "red threes",
+    "red_threes": "red-three pile",
     "table": "side of the table",
 }
 

@@ -1,6 +1,7 @@
 import type { ApiErrorBody } from "./types";
 
-const BASE = "/api/v1";
+// Same origin in dev (Vite proxies /api); in production, the API's own URL, e.g. the Railway service.
+const BASE = `${(import.meta.env.VITE_API_URL ?? "").replace(/\/$/, "")}/api/v1`;
 const TOKEN_KEY = "samba.token";
 
 export class ApiError extends Error {

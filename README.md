@@ -197,6 +197,31 @@ Based on one photo of each, so worth re-checking on more tables.
 `frontend/` is the phone web app (see `frontend/README.md`); `npm run dev` there proxies
 `/api` to this server on :8010.
 
+## Deploy (Railway + Vercel)
+
+**API + Postgres on Railway**
+1. New project → *Deploy from GitHub repo* (repo root). It builds the `Dockerfile`
+   (`railway.json`), runs `alembic upgrade head`, then serves on `$PORT`; health check `/health`.
+2. Add a database: *+ New → Database → PostgreSQL*.
+3. API service → *Variables*:
+   - `DATABASE_URL` = `${{Postgres.DATABASE_URL}}` (a `postgresql://` URL is fine; the app
+     switches it to asyncpg)
+   - `JWT_SECRET` = a long random string (`openssl rand -hex 32`)
+   - `ANTHROPIC_API_KEY`
+   - `CORS_ORIGINS` = your Vercel URL, e.g. `https://samba-scorer.vercel.app` (comma-separate
+     several, e.g. a custom domain too)
+   - optional: `SIGNUP_BONUS_CREDITS`, `HAND_SCAN_CREDIT_COST`, `BOARD_SCAN_CREDIT_COST`,
+     `HAND_LLM_MODEL` / `BOARD_LLM_MODEL` and efforts
+4. *Settings → Networking → Generate domain* for the API's public URL.
+
+**Frontend on Vercel**
+1. Import the repo; *Root Directory* `frontend` (Vite is detected: `npm run build`, `dist`).
+2. Environment variable `VITE_API_URL` = the Railway API URL, e.g.
+   `https://samba-scorer-production.up.railway.app`. Redeploy after changing it (it's baked in at build).
+3. `frontend/vercel.json` sends every path to `index.html` so deep links work.
+
+Photos are stored in Postgres (`scan_photos`), so watch the database's disk as games pile up.
+
 ## Layout
 
 ```

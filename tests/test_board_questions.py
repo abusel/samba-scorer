@@ -223,3 +223,63 @@ async def test_adding_a_photo_resets_answers(client, auth_headers, fake_llm):
     )
     body = (await client.get(f"/api/v1/boards/{scan_id}/questions", headers=auth_headers)).json()
     assert all(q["answer"] is None for q in body["questions"])
+
+
+# ---- correcting pile kinds ----
+
+
+def test_correcting_a_pile_kind_drops_answers_that_no_longer_apply():
+    from app.services.board_questions import correct_piles
+
+    reading = board([pile("dirty", top("5", "spades")), pile("clean", top("Q", "hearts"))])
+    answers = apply_answers(reading, NAMES, {}, {"A.p0.jokers": 1, "A.p0.twos": 1, "A.red_threes": 2})
+
+    answers = correct_piles(reading, NAMES, answers, {"A.p0": "clean"})
+    assert answers == {"A.red_threes": 2, "A.p0.category": "clean"}
+    p0, p1 = build_questions(reading, NAMES, answers).board.teams[0].scoring_piles
+    assert (p0.category, p0.corrected, p0.naturals) == ("clean", True, 7)
+    assert (p1.category, p1.corrected) == ("clean", False)
+
+    # Corrections survive later answers.
+    answers = apply_answers(reading, NAMES, answers, {"B.red_threes": 0})
+    assert answers["A.p0.category"] == "clean"
+
+
+def test_correcting_an_unknown_pile_answers_its_question():
+    from app.services.board_questions import correct_piles
+
+    reading = board([pile("unknown", top("K", "hearts"))])
+    answers = correct_piles(reading, NAMES, {}, {"A.p0": "clean"})
+    qset = build_questions(reading, NAMES, answers)
+    assert next(q for q in qset.questions if q.id == "A.p0.category").answer == "clean"
+
+
+def test_correcting_a_missing_pile_is_rejected():
+    from app.services.board_questions import correct_piles
+
+    with pytest.raises(AppError) as e:
+        correct_piles(board([pile("dirty", top("5", "spades"))]), NAMES, {}, {"A.p9": "clean"})
+    assert e.value.code == "unknown_pile"
+
+
+async def test_scoring_summary_and_corrections_api(client, auth_headers, fake_llm):
+    fake_llm.response = fake_response(merged_reading())  # Us: dirty 5S, samba 9D, clean QS; red-three pile
+    body = (await start_scan(client, auth_headers, team_a_name="Us", team_b_name="Them")).json()
+    us, them = body["scoring"]
+    assert us["counts"] == {"sevens": 0, "wild": 0, "samba": 1, "clean": 1, "dirty": 1, "unknown": 0}
+    assert us["red_three_pile"] is True and them["counts"]["clean"] == 0
+    assert [(p["ref"], p["category"]) for p in us["piles"]] == [("A.p0", "dirty"), ("A.p1", "samba"), ("A.p2", "clean")]
+
+    url = f"/api/v1/boards/{body['scan_id']}/piles"
+    r = await client.put(url, json={"kinds": {"A.p0": "clean"}}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    us = r.json()["scoring"][0]
+    assert us["counts"]["clean"] == 2 and us["counts"]["dirty"] == 0
+    assert us["piles"][0]["corrected"] is True
+    # The dirty pile's joker/2 questions are gone with it.
+    qs = (await client.get(f"/api/v1/boards/{body['scan_id']}/questions", headers=auth_headers)).json()["questions"]
+    assert not any(q["id"].startswith("A.p0.") for q in qs)
+
+    assert (await client.put(url, json={"kinds": {"A.p0": "bogus"}}, headers=auth_headers)).status_code == 422
+    r = await client.put(url, json={"kinds": {"B.p5": "clean"}}, headers=auth_headers)
+    assert r.status_code == 422 and r.json()["error"]["code"] == "unknown_pile"

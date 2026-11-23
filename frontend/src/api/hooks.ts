@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { tokenStore } from "./client";
 import * as api from "./endpoints";
-import type { AnswerValue, NewGameRequest, Round, RoundRequest, RoundUpdate, TeamKey } from "./types";
+import type { AnswerValue, NewGameRequest, PileKind, Round, RoundRequest, RoundUpdate, TeamKey } from "./types";
 
 export const keys = {
   me: ["me"] as const,
@@ -100,6 +100,15 @@ export const useAddBoardPhoto = () =>
     mutationFn: (v: { scanId: string; image: File; takenFromTeam: TeamKey }) =>
       api.addBoardPhoto(v.scanId, v.image, v.takenFromTeam),
   });
+
+export function useCorrectPiles(scanId: string | undefined) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (kinds: Record<string, PileKind>) => api.correctPiles(scanId!, kinds),
+    // Corrections change which follow-up questions exist.
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["scans", scanId, "questions"] }),
+  });
+}
 
 export const useHandQuestions = (scanId: string) =>
   useQuery({ queryKey: keys.handQuestions(scanId), queryFn: () => api.getHandQuestions(scanId) });

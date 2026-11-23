@@ -29,12 +29,15 @@ from app.models import LlmJobKind, Scan, ScanKind
 from app.schemas import (
     BoardQuestionsResponse,
     BoardScanResponse,
+    CorrectPilesRequest,
     PhotoRequestOut,
+    PileOut,
+    ScoringSummary,
     SubmitAnswersRequest,
     TeamBoardOut,
 )
 from app.services import scans
-from app.services.board_questions import apply_answers, build_questions
+from app.services.board_questions import ResolvedTeam, apply_answers, build_questions, correct_piles
 
 router = APIRouter(tags=["boards"])
 
@@ -146,6 +149,40 @@ async def submit_board_answers(
     return _questions_response(scan, reading)
 
 
+@router.put("/boards/{scan_id}/piles", response_model=BoardScanResponse, responses=_QUESTION_RESPONSES)
+async def correct_board_piles(
+    scan_id: uuid.UUID, body: CorrectPilesRequest, user: CurrentUser, session: SessionDep, settings: SettingsDep
+) -> BoardScanResponse:
+    """Correct the kind of scoring piles the photo reading got wrong."""
+    scan = await scans.load_scan(session, user.id, scan_id, ScanKind.BOARD)
+    reading = BoardReading.model_validate(scans.require_reading(scan))
+    scan.answers = correct_piles(reading, _names(scan), scan.answers, dict(body.kinds))
+    await session.commit()
+    count = await scans.count_photos(session, scan.id)
+    return _response(scan, photo_count=count, settings=settings, balance=user.credit_balance)
+
+
+_COUNT_KEYS = ("sevens", "wild", "samba", "clean", "dirty", "unknown")
+
+
+def _scoring_summary(team: ResolvedTeam, reading: BoardReading) -> ScoringSummary:
+    piles = [
+        PileOut(ref=p.ref, category=p.category, top_card=p.top_card, cut_off=p.cut_off, corrected=p.corrected)
+        for p in team.scoring_piles
+    ]
+    counts = {k: 0 for k in _COUNT_KEYS}
+    for p in piles:
+        counts[p.category or "unknown"] += 1
+    cards = reading.owner_cards(team.key)
+    return ScoringSummary(
+        key=team.key,
+        name=team.name,
+        counts=counts,
+        red_three_pile=bool(cards and cards.red_three_pile),
+        piles=piles,
+    )
+
+
 def _names(scan: Scan) -> dict[str, str]:
     return scan.team_names or {"A": "Team A", "B": "Team B"}
 
@@ -164,6 +201,7 @@ def _questions_response(scan: Scan, reading: BoardReading) -> BoardQuestionsResp
 def _response(scan: Scan, *, photo_count: int, settings: Settings, balance: int) -> BoardScanResponse:
     reading = BoardReading.model_validate(scan.result)
     names = _names(scan)
+    qset = build_questions(reading, names, scan.answers)
     return BoardScanResponse(
         scan_id=scan.id,
         status=scan.status,  # type: ignore[arg-type]
@@ -177,7 +215,8 @@ def _response(scan: Scan, *, photo_count: int, settings: Settings, balance: int)
         unassigned=reading.unassigned,
         photo_requests=[_photo_request_out(r, names) for r in reading.photo_requests],
         layout_issues=[_with_team_names(i, names) for i in reading.layout_issues],
-        questions_remaining=build_questions(reading, names, scan.answers).remaining,
+        questions_remaining=qset.remaining,
+        scoring=[_scoring_summary(t, reading) for t in qset.board.teams],
         notes=reading.notes,
         credit_balance=balance,
     )

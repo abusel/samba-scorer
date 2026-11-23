@@ -40,6 +40,7 @@ from app.services.questions import (
 from app.services.questions import apply_answers as _apply_answers
 
 PILE_SIZE = 7
+PILE_KINDS = ("samba", "sevens", "wild", "clean", "dirty")
 MAX_DIRTY_WILDS = 3  # 7 cards with at least one more natural than wild
 MAX_RED_THREES = 12  # six decks
 MAX_OF_A_RANK = 24  # six decks x four suits
@@ -70,6 +71,8 @@ class ResolvedPile(BaseModel):
     ref: str
     category: PileCategory | None  # None until an unknown pile's kind is answered
     top_card: ReadCard | None
+    cut_off: bool = False
+    corrected: bool = False  # the player changed the kind the photo reading gave it
     rank: Rank | None = None
     suit: Suit | None = None
     run: str | None = None
@@ -131,7 +134,7 @@ class _Builder(QuestionCollector):
 
     def pile(self, ref: str, owner: TeamKey, pile: Pile) -> ResolvedPile:
         team = self.names[owner]
-        out = ResolvedPile(ref=ref, category=None, top_card=pile.top_card)
+        out = ResolvedPile(ref=ref, category=None, top_card=pile.top_card, cut_off=pile.cut_off)
 
         def describe(category: str) -> str:
             text = f"{team}'s {_CATEGORY_LABEL[category]} pile"
@@ -141,6 +144,10 @@ class _Builder(QuestionCollector):
             return Question(id=f"{ref}.{suffix}", kind=kind, team=owner, target=ref, prompt=prompt, **kw)
 
         category: str | None = pile.category
+        # The player can correct the kind of any pile (stored like the unknown-pile answer).
+        correction = self.answers.get(f"{ref}.category")
+        if category != "unknown" and correction in PILE_KINDS and correction != category:
+            category, out.corrected = correction, True
         if category == "unknown":
             category = self.ask(  # type: ignore[assignment]
                 q(
@@ -148,10 +155,7 @@ class _Builder(QuestionCollector):
                     "pile_category",
                     f"What kind of pile is {describe('unknown')}?",
                     input="choice",
-                    options=[
-                        QuestionOption(value=c, label=_CATEGORY_LABEL[c].capitalize())
-                        for c in ("samba", "sevens", "wild", "clean", "dirty")
-                    ],
+                    options=[QuestionOption(value=c, label=_CATEGORY_LABEL[c].capitalize()) for c in PILE_KINDS],
                 )
             )
             if category is None:
@@ -424,4 +428,38 @@ def apply_answers(
     updates: dict[str, AnswerValue | None],
 ) -> dict[str, AnswerValue]:
     """Validate `updates` (None clears an answer) and return the new answer set."""
-    return _apply_answers(lambda a: _build(reading, names, a), current, updates, _check)
+    kept = _apply_answers(lambda a: _build(reading, names, a), current, updates, _check)
+    return _keep_corrections(reading, names, current, kept)
+
+
+def correct_piles(
+    reading: BoardReading,
+    names: dict[str, str],
+    current: dict[str, AnswerValue],
+    kinds: dict[str, str],
+) -> dict[str, AnswerValue]:
+    """Set the kind of scoring piles by ref ({"A.p0": "clean"}), e.g. from the summary on the
+    table screen. Answers that stop applying (a dirty pile's joker count after it's changed
+    to clean) are dropped."""
+    refs = {p.ref for t in _build(reading, names, current)[1].teams for p in t.scoring_piles}
+    merged = dict(current)
+    for ref, kind in kinds.items():
+        if ref not in refs:
+            raise AppError(422, "unknown_pile", f"There's no scoring pile {ref!r} on this board.", {"pile": ref})
+        if kind not in PILE_KINDS:
+            raise AppError(422, "invalid_answer", "Pick one of: " + ", ".join(PILE_KINDS) + ".", {"pile": ref})
+        merged[f"{ref}.category"] = kind
+    kept = _apply_answers(lambda a: _build(reading, names, a), merged, {}, _check)
+    return _keep_corrections(reading, names, merged, kept)
+
+
+def _keep_corrections(
+    reading: BoardReading, names: dict[str, str], before: dict[str, AnswerValue], kept: dict[str, AnswerValue]
+) -> dict[str, AnswerValue]:
+    """Pile corrections aren't questions, so the stale-answer pruning would drop them; keep
+    the ones that still point at a pile."""
+    refs = {p.ref for t in _build(reading, names, kept)[1].teams for p in t.scoring_piles}
+    for key, value in before.items():
+        if key.endswith(".category") and key.removesuffix(".category") in refs:
+            kept.setdefault(key, value)
+    return kept

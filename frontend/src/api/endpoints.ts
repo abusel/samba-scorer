@@ -8,6 +8,7 @@ import type {
   HandQuestions,
   HandScan,
   NewGameRequest,
+  PileKind,
   Round,
   RoundRequest,
   RoundUpdate,
@@ -70,6 +71,10 @@ export const startBoardScan = (
 
 export const addBoardPhoto = (scanId: string, image: File, takenFromTeam: TeamKey): Promise<BoardScan> =>
   request(`/boards/${scanId}/photos`, form({ image, taken_from_team: takenFromTeam }));
+
+/** Correct the kind of scoring piles the reading got wrong, e.g. {"A.p0": "clean"}. */
+export const correctPiles = (scanId: string, kinds: Record<string, PileKind>): Promise<BoardScan> =>
+  request(`/boards/${scanId}/piles`, json({ kinds }, "PUT"));
 
 export const getBoardQuestions = (scanId: string): Promise<BoardQuestions> => request(`/boards/${scanId}/questions`);
 

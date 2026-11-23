@@ -54,8 +54,11 @@ How each team lays out its cards:
 - Open melds area, in the middle of the table: melds still being built, spread out so \
 each card's corner index shows. Canastas are on one side (each canasta is a column or \
 fanned line of matching ranks); sambas are on the other side (suited runs).
-- Scoring area, near the edge in front of one of the team's players: completed melds, \
-each squared into a pile of stacked cards. It is always laid out as three groups side by \
+- Scoring area, behind the team's open melds: past the melds, farther from the middle \
+of the table and closer to the table's edge in front of one of the team's players. It \
+holds the team's completed melds, each squared into a pile of stacked cards. Once a team \
+has closed any meld it has a scoring area, so always look for both teams' scoring areas \
+behind their meld areas before answering. It is always laid out as three groups side by \
 side, in this order from left to right as seen from that team's own seat:
   1. The 2,000-point group: completed sambas ("samba"), canastas of seven 7s ("sevens") \
 and canastas of seven wild cards ("wild").
@@ -76,6 +79,15 @@ is "dirty".
   - Use "unknown" only if you truly can't tell.
 - The team's red-three pile (a squared pile with a red 3 on top) sits with its scoring \
 area, usually at the top of a column. It is not a scoring pile.
+- Open sambas sit with their team's canastas in the meld area. A run of cards on its own \
+at the table edge, behind a team's melds and away from its canastas, is far more likely a \
+column of that team's scoring piles, especially when the cards look stacked or the \
+"run" skips ranks.
+- Before answering, check each team: where are its melds, and where is its scoring area \
+behind them? If a team has melds on the table but you've found no scoring piles for it, \
+look again at the cards near the table edge behind its melds. If those are cut off by the \
+frame, report them as scoring piles with cut_off=true (category "unknown" if you can't \
+classify them) and request a photo of that team's scoring area.
 - If what you see doesn't fit this layout (for example a black-topped pile in the clean \
 group, a joker pile outside the 2,000-point group, or the groups out of order), still \
 classify each pile as above and add one short note per problem to layout_issues, \
@@ -131,7 +143,10 @@ fine; don't request a photo just to look for one.
   - cards that run outside the frame or are covered (by a hand, an object or the \
 photo's edge) in every photo so far; or
   - a scoring area whose piles you can't classify: ask for a closer photo of that \
-team's scoring area, taken from that team's side.
+team's scoring area, taken from that team's side; or
+  - a team whose scoring area you can't find behind its melds although the team has \
+melds on the table: ask for a photo of that team's scoring area (zone "scoring_piles"), \
+taken from that team's side.
 - Overlapping cards are normal: melds are fanned and scoring piles overlap by design. \
 Don't request a photo because cards overlap if you can read their corner indexes; use a \
 question about a specific card instead when one is ambiguous.
@@ -430,6 +445,23 @@ def normalize(out: IdentifyBoardLlmOutput, *, photo_count: int) -> BoardReading:
         return _empty("unreadable", out.notes or "No melds or scoring piles could be read on the table.")
 
     requests = [PhotoRequest(**r.model_dump()) for r in out.photo_requests]
+    # Safety net: a team with cut-off "melds" but no scoring piles found most likely has its
+    # scoring area running out of the frame (pile columns misread as runs), so ask for it once.
+    # A team with no cut-off cards and no piles may simply not have closed anything yet.
+    for key, team in (("A", team_a), ("B", team_b)):
+        asked = any(r.team == key and r.zone == "scoring_piles" for r in requests)
+        if any(m.cut_off for m in team.open_melds) and not team.scoring_piles and not asked:
+            requests.append(
+                PhotoRequest(
+                    team=key,  # type: ignore[arg-type]
+                    zone="scoring_piles",
+                    shoot_from_team=key,  # type: ignore[arg-type]
+                    reason=(
+                        "We couldn't find this team's scoring area behind its melds "
+                        "(skip this if they haven't closed any melds)."
+                    ),
+                )
+            )
     # Don't trust complete=true if anything is flagged as cut off.
     any_cut_off = team_a.has_cut_off() or team_b.has_cut_off() or any(u.has_cut_off() for u in unassigned)
     complete = out.complete and not requests and not any_cut_off

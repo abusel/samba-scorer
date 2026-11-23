@@ -121,6 +121,33 @@ class PhotoRequestOut(PhotoRequest):
     message: str
 
 
+PileKind = Literal["samba", "sevens", "wild", "clean", "dirty"]
+
+
+class PileOut(BaseModel):
+    ref: str  # e.g. "A.p0"; used to correct its kind
+    category: Literal["samba", "sevens", "wild", "clean", "dirty", "unknown"] | None
+    top_card: ReadCard | None
+    cut_off: bool
+    corrected: bool  # the player changed the kind the photo reading gave it
+
+
+class ScoringSummary(BaseModel):
+    """A team's closed piles at a glance, so a misread is easy to spot and fix."""
+
+    key: TeamKey
+    name: str
+    # sevens, wild, samba, clean, dirty, unknown (not yet identified)
+    counts: dict[str, int]
+    red_three_pile: bool
+    piles: list[PileOut]
+
+
+class CorrectPilesRequest(BaseModel):
+    # pile ref -> its kind, e.g. {"A.p0": "clean"}
+    kinds: dict[str, PileKind] = Field(min_length=1)
+
+
 class BoardScanResponse(BaseModel):
     scan_id: uuid.UUID
     status: ScanStatusOut
@@ -134,6 +161,8 @@ class BoardScanResponse(BaseModel):
     photo_requests: list[PhotoRequestOut]
     # Scoring areas that don't follow the table's layout (e.g. a black-topped clean pile).
     layout_issues: list[str]
+    # Each team's closed piles by kind, with the player's corrections applied.
+    scoring: list[ScoringSummary]
     questions_remaining: int
     notes: str | None
     credit_balance: int

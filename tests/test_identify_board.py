@@ -364,3 +364,18 @@ async def test_layout_issues_reach_the_player_with_team_names(client, auth_heade
     assert body["layout_issues"] == [
         "Us's clean canasta pile has the black Q♠ on top; clean canastas should have a red card on top."
     ]
+
+
+def test_cut_off_melds_and_no_scoring_area_gets_a_photo_request():
+    out = output(
+        [
+            meld("canasta", ["9C", "9D", "9H"]),
+            meld("samba", ["10H", "JH"], cut_off=True),  # really a column of scoring piles off the edge
+            meld("canasta", ["KC", "KD", "KH"], owner="B"),  # B: melds, nothing closed yet, nothing cut off
+        ],
+    )
+    reading = normalize(out, photo_count=1)
+    assert reading.complete is False
+    [req] = reading.photo_requests
+    assert (req.team, req.zone, req.shoot_from_team) == ("A", "scoring_piles", "A")
+    assert "couldn't find this team's scoring area" in req.reason

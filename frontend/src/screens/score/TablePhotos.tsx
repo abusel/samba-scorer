@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
 import { Navigate, useNavigate } from "react-router";
-import { useAddBoardPhoto, useStartBoardScan } from "../../api/hooks";
-import type { BoardScan, BoardTeam, PhotoRequest, TeamKey } from "../../api/types";
+import { useAddBoardPhoto, useCorrectPiles, useStartBoardScan } from "../../api/hooks";
+import type { BoardScan, BoardTeam, PhotoRequest, PileKind, ScoringSummary, TeamKey } from "../../api/types";
+import { cardLabel } from "../../lib/cards";
 import { Alert, Camera, Plus } from "../../components/icons";
 import { PhotoInput } from "../../components/PhotoInput";
 import { Avatar, Button, cx, Em, Footer, Intro, Note, Screen, Sheet, Spinner, StepBar } from "../../components/ui";
@@ -13,6 +14,7 @@ export default function TablePhotos() {
   const navigate = useNavigate();
   const start = useStartBoardScan();
   const add = useAddBoardPhoto();
+  const correct = useCorrectPiles(draft.board?.scanId);
   const input = useRef<HTMLInputElement>(null);
   const mode = useRef<"new" | "add">("new");
   const board = draft.board;
@@ -129,7 +131,19 @@ export default function TablePhotos() {
               <>
                 <ul className="flex flex-col gap-2">
                   {result.teams.map((t, i) => (
-                    <TeamSummary key={t.key} team={t} side={i as 0 | 1} />
+                    <TeamSummary
+                      key={t.key}
+                      team={t}
+                      summary={result.scoring[i]!}
+                      side={i as 0 | 1}
+                      fixing={correct.isPending}
+                      onFix={(ref, kind) =>
+                        correct.mutate(
+                          { [ref]: kind },
+                          { onSuccess: (r) => update((d) => (d.board ? { ...d, board: { ...d.board, result: r } } : d)) },
+                        )
+                      }
+                    />
                   ))}
                   {result.unassigned.length > 0 && (
                     <li className="rounded-xl border border-line px-3.5 py-3 text-[13px] text-subtle">
@@ -139,6 +153,11 @@ export default function TablePhotos() {
                   )}
                 </ul>
 
+                {correct.isError && (
+                  <p role="alert" className="text-sm text-heart">
+                    Couldn't save that fix. {correct.error.message}
+                  </p>
+                )}
                 {result.layout_issues.map((issue) => (
                   <Note key={issue} icon={<Alert />}>
                     <span className="font-semibold">Check this scoring pile.</span> {issue}
@@ -186,21 +205,83 @@ export default function TablePhotos() {
   );
 }
 
-function TeamSummary({ team, side }: { team: BoardTeam; side: 0 | 1 }) {
+const KINDS: { kind: PileKind; label: string; plural: string }[] = [
+  { kind: "sevens", label: "7s canasta", plural: "7s" },
+  { kind: "wild", label: "Wild canasta", plural: "wild" },
+  { kind: "samba", label: "Samba", plural: "sambas" },
+  { kind: "clean", label: "Clean canasta", plural: "clean" },
+  { kind: "dirty", label: "Dirty canasta", plural: "dirty" },
+];
+
+/** A team's open melds and closed piles by kind, with a way to fix a misread pile. */
+function TeamSummary({ team, summary, side, onFix, fixing }: {
+  team: BoardTeam;
+  summary: ScoringSummary;
+  side: 0 | 1;
+  onFix: (ref: string, kind: PileKind) => void;
+  fixing: boolean;
+}) {
+  const [open, setOpen] = useState(false);
   const melds = team.open_melds.length;
-  const piles = team.scoring_piles.length;
-  const parts = [
-    `${melds} open meld${melds === 1 ? "" : "s"}`,
-    `${piles} scoring pile${piles === 1 ? "" : "s"}`,
-    ...(team.red_three_pile ? ["red 3s"] : []),
+  const { counts } = summary;
+  const piles = [
+    ...KINDS.map((k) => `${counts[k.kind]} ${k.plural}`),
+    ...(counts.unknown ? [`${counts.unknown} unidentified`] : []),
+    ...(summary.red_three_pile ? ["red 3s"] : []),
   ];
   return (
-    <li className="flex items-center gap-3 rounded-xl border border-line px-3.5 py-3">
-      <Avatar name={team.name} side={side} size={32} />
-      <span className="flex min-w-0 flex-col gap-0.5">
-        <span className="truncate text-[15px] font-semibold">{team.name}</span>
-        <span className="text-xs text-subtle">{parts.join(" · ")}</span>
-      </span>
+    <li className="flex flex-col gap-2.5 rounded-xl border border-line px-3.5 py-3">
+      <div className="flex items-center gap-3">
+        <Avatar name={team.name} side={side} size={32} />
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="truncate text-[15px] font-semibold">{team.name}</span>
+          <span className="text-xs text-subtle">
+            {melds} open meld{melds === 1 ? "" : "s"}
+          </span>
+        </span>
+        {summary.piles.length > 0 && (
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen((o) => !o)}
+            className="h-10 shrink-0 px-2 text-[13px] font-semibold text-accent-deep hover:text-ink"
+          >
+            {open ? "Done" : "Fix piles"}
+          </button>
+        )}
+      </div>
+      <p className="text-[13px] leading-[1.45] tabular-nums">
+        <span className="font-semibold">Closed: </span>
+        {summary.piles.length ? piles.join(" · ") : "no scoring piles found"}
+      </p>
+      {open && (
+        <ul className="flex flex-col gap-1.5 border-t border-line-soft pt-2.5">
+          {summary.piles.map((p) => (
+            <li key={p.ref} className="flex items-center gap-2.5">
+              <span className="w-14 shrink-0 text-sm font-semibold tabular-nums">
+                {p.top_card ? cardLabel(p.top_card) : "?"}
+              </span>
+              <span className="flex-1 text-xs text-subtle">
+                {[p.cut_off && "cut off", p.corrected && "corrected"].filter(Boolean).join(" · ") || "top card"}
+              </span>
+              <select
+                aria-label={`Kind of pile with ${p.top_card ? cardLabel(p.top_card) : "unknown card"} on top`}
+                disabled={fixing}
+                value={p.category && p.category !== "unknown" ? p.category : ""}
+                onChange={(e) => onFix(p.ref, e.target.value as PileKind)}
+                className="h-10 w-[150px] shrink-0 rounded-[10px] border border-line bg-white px-2.5 text-sm font-semibold"
+              >
+                {!p.category || p.category === "unknown" ? <option value="">Pick a kind</option> : null}
+                {KINDS.map((k) => (
+                  <option key={k.kind} value={k.kind}>
+                    {k.label}
+                  </option>
+                ))}
+              </select>
+            </li>
+          ))}
+        </ul>
+      )}
     </li>
   );
 }

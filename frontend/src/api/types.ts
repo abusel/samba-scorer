@@ -145,6 +145,27 @@ export interface PhotoRequest {
   message: string;
 }
 
+export type PileKind = "samba" | "sevens" | "wild" | "clean" | "dirty";
+
+export interface PileOut {
+  /** e.g. "A.p0"; used to correct its kind. */
+  ref: string;
+  category: PileCategory | null;
+  top_card: ReadCard | null;
+  cut_off: boolean;
+  /** The player changed the kind the photo reading gave it. */
+  corrected: boolean;
+}
+
+/** A team's closed piles at a glance, so a misread is easy to spot and fix. */
+export interface ScoringSummary {
+  key: TeamKey;
+  name: string;
+  counts: Record<"sevens" | "wild" | "samba" | "clean" | "dirty" | "unknown", number>;
+  red_three_pile: boolean;
+  piles: PileOut[];
+}
+
 export interface BoardScan {
   scan_id: string;
   status: ScanStatus;
@@ -156,6 +177,8 @@ export interface BoardScan {
   photo_requests: PhotoRequest[];
   /** Scoring areas that don't follow the table's layout, e.g. a black-topped clean pile. */
   layout_issues: string[];
+  /** Each team's closed piles by kind, with corrections applied. */
+  scoring: [ScoringSummary, ScoringSummary];
   questions_remaining: number;
   notes: string | null;
   credit_balance: number;

@@ -107,6 +107,11 @@ export default function TablePhotos() {
               {board.previews.map((url, i) => (
                 <img key={url} src={url} alt={`Table photo ${i + 1}`} className="size-[64px] shrink-0 rounded-[10px] bg-ink object-cover" />
               ))}
+              {!board.previews.length && result && (
+                <span className="flex h-[64px] items-center text-[13px] text-subtle">
+                  {result.photo_count} {result.photo_count === 1 ? "photo" : "photos"} of the table saved
+                </span>
+              )}
               {reading && (
                 <span className="flex size-[64px] shrink-0 items-center justify-center rounded-[10px] bg-quiet">
                   <Spinner className="size-5 text-subtle" />

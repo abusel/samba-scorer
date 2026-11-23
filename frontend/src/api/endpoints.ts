@@ -52,6 +52,8 @@ export const updateRound = (gameId: string, n: number, body: RoundUpdate): Promi
 export const startHandScan = (image: File, playerName: string, team: TeamKey): Promise<HandScan> =>
   request("/hands", form({ image, player_name: playerName, team }));
 
+export const getHandScan = (scanId: string): Promise<HandScan> => request(`/hands/${scanId}`);
+
 export const addHandPhoto = (scanId: string, image: File): Promise<HandScan> =>
   request(`/hands/${scanId}/photos`, form({ image }));
 
@@ -68,6 +70,8 @@ export const startBoardScan = (
   teamNames: [string, string],
 ): Promise<BoardScan> =>
   request("/boards", form({ image, taken_from_team: takenFromTeam, team_a_name: teamNames[0], team_b_name: teamNames[1] }));
+
+export const getBoardScan = (scanId: string): Promise<BoardScan> => request(`/boards/${scanId}`);
 
 export const addBoardPhoto = (scanId: string, image: File, takenFromTeam: TeamKey): Promise<BoardScan> =>
   request(`/boards/${scanId}/photos`, form({ image, taken_from_team: takenFromTeam }));

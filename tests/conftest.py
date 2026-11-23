@@ -9,7 +9,7 @@ os.environ["DATABASE_URL"] = os.environ.get(
 )
 os.environ["JWT_SECRET"] = "test-secret-" + "x" * 32
 os.environ["SIGNUP_BONUS_CREDITS"] = "5"
-os.environ["IDENTIFY_HAND_CREDIT_COST"] = "1"
+os.environ["HAND_SCAN_CREDIT_COST"] = "1"
 os.environ["BOARD_SCAN_CREDIT_COST"] = "2"
 os.environ["BOARD_SCAN_MAX_PHOTOS"] = "3"
 
@@ -28,7 +28,9 @@ from app.models import Base
 async def _schema() -> AsyncIterator[None]:
     engine = get_engine()
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
+        # Start from an empty schema so tables from older model versions don't linger.
+        await conn.execute(text("DROP SCHEMA public CASCADE"))
+        await conn.execute(text("CREATE SCHEMA public"))
         await conn.run_sync(Base.metadata.create_all)
     yield
     await engine.dispose()
@@ -37,9 +39,7 @@ async def _schema() -> AsyncIterator[None]:
 @pytest.fixture(autouse=True)
 async def _clean_tables() -> None:
     async with get_engine().begin() as conn:
-        await conn.execute(
-            text("TRUNCATE users, credit_transactions, llm_jobs, board_scans, board_scan_photos CASCADE")
-        )
+        await conn.execute(text("TRUNCATE users, credit_transactions, llm_jobs, scans, scan_photos CASCADE"))
 
 
 class FakeAnthropic:

@@ -16,7 +16,14 @@ import anthropic
 from pydantic import BaseModel, Field
 
 from app.cards import Rank, Suit
-from app.llm.card_schema import LlmCard, ReadCard, to_read_card
+from app.llm.card_schema import (
+    CardQuestion,
+    LlmCard,
+    LlmCardQuestionFields,
+    ReadCard,
+    to_card_question,
+    to_read_card,
+)
 from app.llm.client import LlmOptions, StructuredResult, parse_structured
 from app.llm.images import PreparedImage
 
@@ -81,6 +88,16 @@ ambiguous, give your best reading with confidence "low" rather than leaving it o
 in every photo, so it may be missing cards or its top card can't be read.
 - For each team, report whether you see its red-three pile. You can't count the cards \
 in it; the player will be asked.
+
+Questions about open-meld cards:
+- When the player could settle something by looking at the table, ask instead of \
+guessing: "which_card" when you can't tell which card one meld card is (give 2-4 \
+candidates, most likely first); "how_many" when identical cards in a meld are stacked \
+so exactly you can't count them. Identify the card by owner ("A", "B", or "U0", "U1", \
+... for the 0-based unassigned clusters), the meld's 0-based index in that owner's \
+open_melds, and the card's 0-based index in the meld's cards. Every low-confidence \
+meld card should have a question or be covered by a photo request. Don't ask about \
+cards you can read clearly, and prefer a photo request when a new photo would show it.
 
 Completeness and photo requests:
 - complete=true only if every open meld, scoring pile and red-three pile of both teams \
@@ -154,6 +171,11 @@ class LlmPhotoRequest(BaseModel):
     reason: str = Field(description="What is missing, by position. No team names.")
 
 
+class LlmMeldCardQuestion(LlmCardQuestionFields):
+    owner: str = Field(description='"A", "B", or "U<n>" for the n-th (0-based) unassigned cluster.')
+    meld_index: int = Field(description="0-based index of the meld in that owner's open_melds.")
+
+
 class IdentifyBoardLlmOutput(BaseModel):
     outcome: Outcome
     team_a: LlmTeamCards
@@ -161,6 +183,7 @@ class IdentifyBoardLlmOutput(BaseModel):
     unassigned: list[LlmUnassigned]
     complete: bool
     photo_requests: list[LlmPhotoRequest]
+    questions: list[LlmMeldCardQuestion]
     notes: str | None
 
 
@@ -217,6 +240,11 @@ class PhotoRequest(BaseModel):
     reason: str
 
 
+class MeldCardQuestion(CardQuestion):
+    owner: str  # "A", "B" or "U<n>"
+    meld_index: int
+
+
 class BoardReading(BaseModel):
     outcome: Outcome
     team_a: TeamCards
@@ -224,7 +252,17 @@ class BoardReading(BaseModel):
     unassigned: list[UnassignedCards]
     complete: bool
     photo_requests: list[PhotoRequest]
+    questions: list[MeldCardQuestion] = []
     notes: str | None
+
+    def owner_cards(self, owner: str) -> TeamCards | None:
+        if owner == "A":
+            return self.team_a
+        if owner == "B":
+            return self.team_b
+        if owner.startswith("U") and owner[1:].isdigit() and int(owner[1:]) < len(self.unassigned):
+            return self.unassigned[int(owner[1:])]
+        return None
 
 
 def build_content(photos: list[tuple[PreparedImage, TeamKey]]) -> list[dict]:
@@ -271,6 +309,7 @@ def _empty(outcome: Outcome, notes: str | None) -> BoardReading:
         unassigned=[],
         complete=False,
         photo_requests=[],
+        questions=[],
         notes=notes,
     )
 
@@ -281,8 +320,14 @@ def normalize(out: IdentifyBoardLlmOutput, *, photo_count: int) -> BoardReading:
 
     team_a = _team(out.team_a, photo_count)
     team_b = _team(out.team_b, photo_count)
-    unassigned = [UnassignedCards(location=u.location, **_team(u, photo_count).model_dump()) for u in out.unassigned]
-    unassigned = [u for u in unassigned if not u.is_empty()]
+    # Drop empty clusters, remembering where the kept ones moved so questions still point right.
+    unassigned: list[UnassignedCards] = []
+    owner_map = {"A": "A", "B": "B"}
+    for i, u in enumerate(out.unassigned):
+        cluster = UnassignedCards(location=u.location, **_team(u, photo_count).model_dump())
+        if not cluster.is_empty():
+            owner_map[f"U{i}"] = f"U{len(unassigned)}"
+            unassigned.append(cluster)
     if team_a.is_empty() and team_b.is_empty() and not unassigned:
         return _empty("unreadable", out.notes or "No melds or scoring piles could be read on the table.")
 
@@ -299,7 +344,7 @@ def normalize(out: IdentifyBoardLlmOutput, *, photo_count: int) -> BoardReading:
                 reason="Some cards are cut off or covered.",
             )
         ]
-    return BoardReading(
+    reading = BoardReading(
         outcome="identified",
         team_a=team_a,
         team_b=team_b,
@@ -308,6 +353,24 @@ def normalize(out: IdentifyBoardLlmOutput, *, photo_count: int) -> BoardReading:
         photo_requests=requests if not complete else [],
         notes=out.notes,
     )
+    reading.questions = _questions(out.questions, reading, owner_map)
+    return reading
+
+
+def _questions(
+    raw: list[LlmMeldCardQuestion], reading: BoardReading, owner_map: dict[str, str]
+) -> list[MeldCardQuestion]:
+    """Keep model questions that point at a real meld card; drop the rest."""
+    kept = []
+    for q in raw:
+        owner = owner_map.get(q.owner.strip().upper())
+        cards = reading.owner_cards(owner) if owner else None
+        if cards is None or not 0 <= q.meld_index < len(cards.open_melds):
+            continue
+        card_q = to_card_question(q, len(cards.open_melds[q.meld_index].cards))
+        if card_q:
+            kept.append(MeldCardQuestion(**card_q.model_dump(), owner=owner, meld_index=q.meld_index))
+    return kept
 
 
 def _team(t: LlmTeamCards | LlmUnassigned, photo_count: int) -> TeamCards:

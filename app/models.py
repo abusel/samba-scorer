@@ -56,8 +56,13 @@ class LlmJobStatus(StrEnum):
     FAILED = "failed"
 
 
-class BoardScanStatus(StrEnum):
-    COMPLETE = "complete"  # every meld area was readable
+class ScanKind(StrEnum):
+    HAND = "hand"
+    BOARD = "board"
+
+
+class ScanStatus(StrEnum):
+    COMPLETE = "complete"  # everything was readable (questions may still remain)
     NEEDS_MORE_PHOTOS = "needs_more_photos"  # something is cut off; the client should add a photo
     INCOMPLETE = "incomplete"  # photo cap reached with gaps left; follow-up questions fill them
     FAILED = "failed"  # the first photo couldn't be read at all; nothing to build on
@@ -106,28 +111,32 @@ class LlmJob(Base):
     input_tokens: Mapped[int | None]
     output_tokens: Mapped[int | None]
     credits_charged: Mapped[int] = mapped_column(default=0, server_default="0")
-    board_scan_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("board_scans.id", ondelete="SET NULL"), index=True
-    )
+    scan_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("scans.id", ondelete="SET NULL"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class BoardScan(Base):
-    """A reading of the melds on the table, built up from one or more photos."""
+class Scan(Base):
+    """A reading built up from one or more photos: one player's rack (hand) or the table (board).
 
-    __tablename__ = "board_scans"
+    The latest merged reading lives in `result`; follow-up answers in `answers`.
+    """
+
+    __tablename__ = "scans"
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))
     status: Mapped[str] = mapped_column(String(32))
-    # Display names for the two teams, keyed "A" and "B".
-    team_names: Mapped[dict[str, str]] = mapped_column(JSONB)
-    # Latest merged reading across all photos (BoardReading JSON).
+    # Board scans: display names for the two teams, keyed "A" and "B".
+    team_names: Mapped[dict[str, str] | None] = mapped_column(JSONB)
+    # Kind-specific labels, e.g. a hand scan's player name and team.
+    context: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
+    # Latest merged reading across all photos (HandReading / BoardReading JSON).
     result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     # Answers to the follow-up questions, keyed by question id. Reset when a photo is added,
-    # since a new reading can renumber piles.
+    # since a new reading can renumber cards, melds and piles.
     answers: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
@@ -135,20 +144,20 @@ class BoardScan(Base):
     )
 
 
-class BoardScanPhoto(Base):
+class ScanPhoto(Base):
     """A normalized (rotated, resized, JPEG/PNG) photo, kept so later photos can be read together with it.
 
     Stored in Postgres for now; move to object storage when a worker takes over the LLM calls.
     """
 
-    __tablename__ = "board_scan_photos"
-    __table_args__ = (UniqueConstraint("board_scan_id", "position", name="board_scan_photos_scan_position"),)
+    __tablename__ = "scan_photos"
+    __table_args__ = (UniqueConstraint("scan_id", "position", name="scan_photos_scan_position"),)
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
-    board_scan_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("board_scans.id", ondelete="CASCADE"), index=True)
+    scan_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("scans.id", ondelete="CASCADE"), index=True)
     position: Mapped[int]  # 0-based order the photos were taken in
-    # Which team's seat the photo was taken from ("A" or "B"); tells the model whose cards are where.
-    taken_from_team: Mapped[str] = mapped_column(String(1))
+    # Board photos: which team's seat the photo was taken from ("A" or "B").
+    taken_from_team: Mapped[str | None] = mapped_column(String(1))
     media_type: Mapped[str] = mapped_column(String(32))
     data: Mapped[bytes] = mapped_column(LargeBinary)
     sha256: Mapped[str] = mapped_column(String(64))

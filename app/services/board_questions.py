@@ -1,7 +1,7 @@
-"""Follow-up questions for a board scan, derived from the reading. No LLM calls.
+"""Follow-up questions for a board scan. No LLM calls.
 
-A photo shows each scoring pile's top card but not what's underneath, so we ask the player
-only for what the top card and the house rules can't tell us:
+Scoring piles: a photo shows each pile's top card but not what's underneath, so we ask only
+what the top card and the house rules can't tell us:
 
 - 7s canasta pile          seven 7s                               -> nothing to ask
 - clean canasta pile       7 natural cards of the top card's rank -> rank, only if the top card wasn't readable
@@ -10,52 +10,52 @@ only for what the top card and the house rules can't tell us:
 - samba pile               suit from the top card                 -> suit if unreadable, which run
 - unknown pile             nothing                                -> what kind of pile, then that kind's questions
 - red-three pile           whether the team has one               -> how many red threes
-- unassigned cluster       its location                           -> which team, then its piles' questions
+- unassigned cluster       its location                           -> which team, then everything above for it
 
-Questions are a pure function of (reading, team names, answers), so follow-ups appear as
-soon as the answer they depend on is in, and answers that no longer apply drop away.
+Open melds: the model asks about specific cards it couldn't settle ("which card is this?",
+"how many are stacked here?"), unsure cards it didn't ask about get "which card?", and a
+meld still cut off gets totals (canastas: naturals / jokers / 2s; sambas: lowest and
+highest card).
+
 Question ids are stable for a given reading: "<owner>.<thing>", where owner is "A", "B",
-or "U<n>" for the n-th unassigned cluster.
+or "U<n>" for the n-th unassigned cluster; "p<j>" is a scoring pile, "m<j>" an open meld,
+"m<j>.c<k>" a card in it.
 """
 
-from typing import Literal
-
-from pydantic import BaseModel, StrictInt, StrictStr
+from pydantic import BaseModel
 
 from app.cards import Rank, Suit
 from app.errors import AppError
 from app.llm.card_schema import ReadCard
-from app.llm.identify_board import BoardReading, Meld, Pile, PileCategory, TeamCards, TeamKey
+from app.llm.identify_board import BoardReading, Meld, MeldKind, Pile, PileCategory, TeamCards, TeamKey
+from app.services.hand_questions import ResolvedCard, card_questions_by_index, resolve_card
+from app.services.questions import (
+    SUIT_SYMBOL,
+    AnswerValue,
+    Question,
+    QuestionCollector,
+    QuestionKind,
+    QuestionOption,
+    card_label,
+)
+from app.services.questions import apply_answers as _apply_answers
 
 PILE_SIZE = 7
 MAX_DIRTY_WILDS = 3  # 7 cards with at least one more natural than wild
 MAX_RED_THREES = 12  # six decks
-
-AnswerValue = StrictInt | StrictStr
-
-QuestionKind = Literal[
-    "unassigned_owner",
-    "pile_category",
-    "pile_rank",
-    "pile_suit",
-    "samba_run",
-    "wild_jokers",
-    "dirty_jokers",
-    "dirty_twos",
-    "red_three_count",
-]
+MAX_OF_A_RANK = 24  # six decks x four suits
+MAX_JOKERS = 12
 
 CANASTA_RANKS = [Rank.ACE, *[Rank(r) for r in ("4", "5", "6", "7", "8", "9", "10", "J", "Q", "K")]]
-_RUN_ORDER = ["4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"]
+RUN_ORDER = ["4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"]
 # value -> (label, ranks in the run)
 SAMBA_RUNS: dict[str, tuple[str, list[str]]] = {
     **{
-        f"{_RUN_ORDER[i]}-{_RUN_ORDER[i + 6]}": (f"{_RUN_ORDER[i]} to {_RUN_ORDER[i + 6]}", _RUN_ORDER[i : i + 7])
-        for i in range(len(_RUN_ORDER) - 6)
+        f"{RUN_ORDER[i]}-{RUN_ORDER[i + 6]}": (f"{RUN_ORDER[i]} to {RUN_ORDER[i + 6]}", RUN_ORDER[i : i + 7])
+        for i in range(len(RUN_ORDER) - 6)
     },
-    "super": ("Super samba (4 to A)", _RUN_ORDER),
+    "super": ("Super samba (4 to A)", RUN_ORDER),
 }
-_SUIT_SYMBOL = {Suit.HEARTS: "♥", Suit.DIAMONDS: "♦", Suit.CLUBS: "♣", Suit.SPADES: "♠"}
 _CATEGORY_LABEL: dict[str, str] = {
     "samba": "samba",
     "sevens": "7s canasta",
@@ -64,25 +64,7 @@ _CATEGORY_LABEL: dict[str, str] = {
     "dirty": "dirty canasta",
     "unknown": "unidentified",
 }
-
-
-class QuestionOption(BaseModel):
-    value: str
-    label: str
-
-
-class Question(BaseModel):
-    id: str
-    kind: QuestionKind
-    team: TeamKey | None  # whose cards this is about (None for "which team?" questions)
-    pile_ref: str | None  # which scoring pile, matching ResolvedPile.ref
-    prompt: str
-    input: Literal["choice", "number"]
-    options: list[QuestionOption] | None = None
-    min: int | None = None
-    max: int | None = None
-    default: AnswerValue | None = None
-    answer: AnswerValue | None = None
+_WILD = (Rank.TWO, Rank.JOKER)
 
 
 class ResolvedPile(BaseModel):
@@ -99,10 +81,26 @@ class ResolvedPile(BaseModel):
     resolved: bool = False  # every field scoring needs is known
 
 
+class ResolvedMeld(BaseModel):
+    ref: str
+    kind: MeldKind
+    rank: Rank | None
+    suit: Suit | None
+    # Cards we know individually (seen, with answers applied). For a cut-off meld the
+    # totals below can be larger than this list.
+    cards: list[ResolvedCard]
+    cut_off: bool
+    card_count: int | None
+    naturals: int | None
+    jokers: int | None
+    twos: int | None
+    resolved: bool  # every question about this meld answered
+
+
 class ResolvedTeam(BaseModel):
     key: TeamKey
     name: str
-    open_melds: list[Meld]
+    open_melds: list[ResolvedMeld]
     scoring_piles: list[ResolvedPile]
     red_threes: int | None
 
@@ -119,27 +117,16 @@ class QuestionSet(BaseModel):
     board: ResolvedBoard
 
 
-def card_label(card: ReadCard) -> str:
-    if card.rank is Rank.JOKER:
-        return "joker"
-    return f"{card.rank.value}{_SUIT_SYMBOL[card.suit] if card.suit else ''}"
-
-
-class _Builder:
-    def __init__(self, names: dict[str, str], answers: dict[str, AnswerValue]):
+class _Builder(QuestionCollector):
+    def __init__(self, reading: BoardReading, names: dict[str, str], answers: dict[str, AnswerValue]):
+        super().__init__(answers)
+        self.reading = reading
         self.names = names
-        self.answers = answers
-        self.questions: list[Question] = []
+        self.meld_questions = {}
+        for q in reading.questions:
+            self.meld_questions.setdefault((q.owner, q.meld_index), []).append(q)
 
-    def ask(self, q: Question) -> AnswerValue | None:
-        """Record the question; return its answer only if it's a valid one."""
-        value = self.answers.get(q.id)
-        q.answer = value
-        self.questions.append(q)
-        return value if value is not None and _is_valid(q, value) else None
-
-    def team_options(self) -> list[QuestionOption]:
-        return [QuestionOption(value=k, label=self.names[k]) for k in ("A", "B")]
+    # ---- scoring piles ----
 
     def pile(self, ref: str, owner: TeamKey, pile: Pile) -> ResolvedPile:
         team = self.names[owner]
@@ -150,7 +137,7 @@ class _Builder:
             return f"{text} with the {card_label(pile.top_card)} on top" if pile.top_card else text
 
         def q(suffix: str, kind: QuestionKind, prompt: str, **kw) -> Question:  # type: ignore[no-untyped-def]
-            return Question(id=f"{ref}.{suffix}", kind=kind, team=owner, pile_ref=ref, prompt=prompt, **kw)
+            return Question(id=f"{ref}.{suffix}", kind=kind, team=owner, target=ref, prompt=prompt, **kw)
 
         category: str | None = pile.category
         if category == "unknown":
@@ -176,7 +163,7 @@ class _Builder:
             out.rank, out.card_count, out.naturals, out.jokers, out.twos = Rank.SEVEN, PILE_SIZE, PILE_SIZE, 0, 0
 
         elif category in ("clean", "dirty"):
-            if top and top.rank not in (Rank.TWO, Rank.JOKER):
+            if top and top.rank not in _WILD:
                 out.rank = top.rank
             else:
                 answer = self.ask(
@@ -218,15 +205,7 @@ class _Builder:
             if top and top.suit:
                 out.suit = top.suit
             else:
-                answer = self.ask(
-                    q(
-                        "suit",
-                        "pile_suit",
-                        f"Which suit is {label}?",
-                        input="choice",
-                        options=[QuestionOption(value=s.value, label=f"{_SUIT_SYMBOL[s]} {s.value}") for s in Suit],
-                    )
-                )
+                answer = self.ask(q("suit", "pile_suit", f"Which suit is {label}?", **_suit_choice()))
                 out.suit = Suit(answer) if answer is not None else None
             out.run = self.ask(  # type: ignore[assignment]
                 q(
@@ -246,9 +225,119 @@ class _Builder:
         )
         return out
 
+    # ---- open melds ----
 
-def build_questions(reading: BoardReading, names: dict[str, str], answers: dict[str, AnswerValue]) -> QuestionSet:
-    b = _Builder(names, answers)
+    def meld(self, prefix: str, index: int, owner: TeamKey, meld: Meld) -> ResolvedMeld:
+        ref = f"{prefix}.m{index}"
+        label = _meld_label(self.names[owner], meld)
+        before = len(self.questions)
+
+        asked = self.meld_questions.get((prefix, index), [])
+        by_card = card_questions_by_index(meld.cards, asked)
+        cards: list[ResolvedCard] = []
+        for k, card in enumerate(meld.cards):
+            cards += resolve_card(
+                self,
+                card,
+                by_card.get(k, {}),
+                qid_prefix=f"{ref}.c{k}",
+                where=f"card {k + 1} in {label}",
+                team=owner,
+            )
+
+        seen_naturals = sum(c.rank not in _WILD for c in cards)
+        seen_jokers = sum(c.rank is Rank.JOKER for c in cards)
+        seen_twos = sum(c.rank is Rank.TWO for c in cards)
+        naturals, jokers, twos = seen_naturals, seen_jokers, seen_twos
+
+        if meld.cut_off and meld.kind in ("canasta", "wild_canasta"):
+            # Part of the meld is out of view: ask for its totals, at least what we can see.
+            def total(suffix: str, kind: QuestionKind, what: str, seen: int, cap: int) -> int | None:
+                value = self.ask(
+                    Question(
+                        id=f"{ref}.{suffix}",
+                        kind=kind,
+                        team=owner,
+                        target=ref,
+                        prompt=f"Part of {label} is out of view. How many {what} are in it in total?",
+                        reason=f"We can see {seen}.",
+                        input="number",
+                        min=seen,
+                        max=cap,
+                        default=seen,
+                    )
+                )
+                return value if isinstance(value, int) else None
+
+            if meld.kind == "canasta":
+                rank_text = f"{meld.rank.value}s" if meld.rank else "natural cards"
+                naturals = total("naturals", "meld_naturals", rank_text, seen_naturals, MAX_OF_A_RANK)
+            jokers = total("jokers", "meld_jokers", "jokers", seen_jokers, MAX_JOKERS)
+            twos = total("twos", "meld_twos", "2s", seen_twos, MAX_OF_A_RANK)
+
+        elif meld.cut_off and meld.kind == "samba":
+            seen = [RUN_ORDER.index(c.rank.value) for c in cards if c.rank.value in RUN_ORDER]
+            low_opts = RUN_ORDER[: min(seen) + 1] if seen else RUN_ORDER
+            high_opts = RUN_ORDER[max(seen) :] if seen else RUN_ORDER
+
+            def end(suffix: str, kind: QuestionKind, which: str, options: list[str]) -> str | None:
+                value = self.ask(
+                    Question(
+                        id=f"{ref}.{suffix}",
+                        kind=kind,
+                        team=owner,
+                        target=ref,
+                        prompt=f"Part of {label} is out of view. What's its {which} card?",
+                        input="choice",
+                        options=[QuestionOption(value=r, label=r) for r in options],
+                    )
+                )
+                return value if isinstance(value, str) else None
+
+            low = end("low", "samba_low", "lowest", low_opts)
+            high = end("high", "samba_high", "highest", high_opts)
+            if low is not None and high is not None:
+                naturals, jokers, twos = RUN_ORDER.index(high) - RUN_ORDER.index(low) + 1, 0, 0
+            else:
+                naturals = None
+
+        counts_known = None not in (naturals, jokers, twos)
+        return ResolvedMeld(
+            ref=ref,
+            kind=meld.kind,
+            rank=meld.rank,
+            suit=meld.suit,
+            cards=cards,
+            cut_off=meld.cut_off,
+            card_count=naturals + jokers + twos if counts_known else None,  # type: ignore[operator]
+            naturals=naturals,
+            jokers=jokers,
+            twos=twos,
+            resolved=all(q.answer is not None for q in self.questions[before:]),
+        )
+
+
+def _suit_choice() -> dict:
+    return {
+        "input": "choice",
+        "options": [QuestionOption(value=s.value, label=f"{SUIT_SYMBOL[s]} {s.value}") for s in Suit],
+    }
+
+
+def _meld_label(team: str, meld: Meld) -> str:
+    if meld.kind == "canasta" and meld.rank:
+        return f"{team}'s {meld.rank.value}s canasta"
+    if meld.kind == "samba" and meld.suit:
+        return f"{team}'s {SUIT_SYMBOL[meld.suit]} samba"
+    if meld.kind == "wild_canasta":
+        return f"{team}'s wild canasta"
+    return f"{team}'s {meld.kind.replace('_', ' ')} meld"
+
+
+def _build(
+    reading: BoardReading, names: dict[str, str], answers: dict[str, AnswerValue]
+) -> tuple[list[Question], ResolvedBoard]:
+    b = _Builder(reading, names, answers)
     sources: list[tuple[TeamKey, str, TeamCards]] = [("A", "A", reading.team_a), ("B", "B", reading.team_b)]
 
     pending = 0
@@ -257,11 +346,10 @@ def build_questions(reading: BoardReading, names: dict[str, str], answers: dict[
             Question(
                 id=f"U{i}.team",
                 kind="unassigned_owner",
-                team=None,
-                pile_ref=None,
+                target=f"U{i}",
                 prompt=f"Whose cards are these: {cluster.location}?",
                 input="choice",
-                options=b.team_options(),
+                options=[QuestionOption(value=k, label=names[k]) for k in ("A", "B")],
             )
         )
         if owner is None:
@@ -274,8 +362,9 @@ def build_questions(reading: BoardReading, names: dict[str, str], answers: dict[
     }
     has_red_pile = {"A": False, "B": False}
     for owner, prefix, cards in sources:
-        teams[owner].open_melds.extend(cards.open_melds)
         has_red_pile[owner] |= cards.red_three_pile is not None
+        for j, meld in enumerate(cards.open_melds):
+            teams[owner].open_melds.append(b.meld(prefix, j, owner, meld))
         for j, pile in enumerate(cards.scoring_piles):
             teams[owner].scoring_piles.append(b.pile(f"{prefix}.p{j}", owner, pile))
 
@@ -291,7 +380,6 @@ def build_questions(reading: BoardReading, names: dict[str, str], answers: dict[
                 id=f"{key}.red_threes",
                 kind="red_three_count",
                 team=key,  # type: ignore[arg-type]
-                pile_ref=None,
                 prompt=prompt,
                 input="number",
                 min=1 if has_red_pile[key] else 0,
@@ -300,42 +388,17 @@ def build_questions(reading: BoardReading, names: dict[str, str], answers: dict[
             )
         )
 
-    remaining = sum(q.answer is None for q in b.questions)
-    return QuestionSet(
-        questions=b.questions,
-        remaining=remaining,
-        board=ResolvedBoard(teams=list(teams.values()), unassigned_pending=pending, complete=remaining == 0),
-    )
+    board = ResolvedBoard(teams=list(teams.values()), unassigned_pending=pending, complete=b.remaining == 0)
+    return b.questions, board
 
 
-def apply_answers(
-    reading: BoardReading,
-    names: dict[str, str],
-    current: dict[str, AnswerValue],
-    updates: dict[str, AnswerValue | None],
-) -> dict[str, AnswerValue]:
-    """Validate `updates` (None clears an answer) and return the new answer set.
+def build_questions(reading: BoardReading, names: dict[str, str], answers: dict[str, AnswerValue]) -> QuestionSet:
+    questions, board = _build(reading, names, answers)
+    return QuestionSet(questions=questions, remaining=sum(q.answer is None for q in questions), board=board)
 
-    Raises AppError(422) for unknown questions, out-of-range values, or impossible piles.
-    Answers to questions that no longer apply (e.g. a pile's kind was changed) are dropped.
-    """
-    merged = dict(current)
-    for qid, value in updates.items():
-        if value is None:
-            merged.pop(qid, None)
-        else:
-            merged[qid] = value
 
-    qset = build_questions(reading, names, merged)
-    by_id = {q.id: q for q in qset.questions}
-    for qid, value in updates.items():
-        question = by_id.get(qid)
-        if question is None:
-            raise AppError(422, "unknown_question", f"There's no question {qid!r} for this board.", {"question": qid})
-        if value is not None and not _is_valid(question, value):
-            raise AppError(422, "invalid_answer", _invalid_message(question), {"question": qid})
-
-    for team in qset.board.teams:
+def _check(board: ResolvedBoard) -> None:
+    for team in board.teams:
         for pile in team.scoring_piles:
             if pile.category == "dirty" and pile.jokers is not None and pile.twos is not None:
                 if not 1 <= pile.jokers + pile.twos <= MAX_DIRTY_WILDS:
@@ -346,21 +409,12 @@ def apply_answers(
                         {"question": f"{pile.ref}.jokers"},
                     )
 
-    return {qid: v for qid, v in merged.items() if qid in by_id}
 
-
-def _is_valid(q: Question, value: AnswerValue) -> bool:
-    if q.input == "choice":
-        return isinstance(value, str) and any(o.value == value for o in q.options or [])
-    return (
-        isinstance(value, int)
-        and not isinstance(value, bool)
-        and (q.min is None or value >= q.min)
-        and (q.max is None or value <= q.max)
-    )
-
-
-def _invalid_message(q: Question) -> str:
-    if q.input == "choice":
-        return "Pick one of: " + ", ".join(o.value for o in q.options or []) + "."
-    return f"Enter a whole number from {q.min} to {q.max}."
+def apply_answers(
+    reading: BoardReading,
+    names: dict[str, str],
+    current: dict[str, AnswerValue],
+    updates: dict[str, AnswerValue | None],
+) -> dict[str, AnswerValue]:
+    """Validate `updates` (None clears an answer) and return the new answer set."""
+    return _apply_answers(lambda a: _build(reading, names, a), current, updates, _check)

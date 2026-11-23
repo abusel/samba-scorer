@@ -24,10 +24,11 @@ class Settings(BaseSettings):
 
     # Credits
     signup_bonus_credits: int = 0
-    identify_hand_credit_cost: int = 0
+    hand_scan_credit_cost: int = 0  # charged once per hand scan, however many photos it takes
     board_scan_credit_cost: int = 0  # charged once per scan, however many photos it takes
 
-    # Board scans
+    # Photos per scan
+    hand_scan_max_photos: int = 3
     board_scan_max_photos: int = 4
 
     # Uploads

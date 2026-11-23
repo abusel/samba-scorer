@@ -38,34 +38,52 @@ uv run ruff check .
 | GET | `/me` | current user + credit balance |
 | GET | `/credits` | balance + ledger |
 | POST | `/admin/credits/grant` | admin only, `{email, amount, note?}` |
-| POST | `/hands/identify` | multipart `image` (HEIC, JPEG, PNG, WebP, GIF) → cards on the player's rack |
-| POST | `/boards` | multipart `image` → starts a board scan, returns melds read so far |
-| POST | `/boards/{id}/photos` | multipart `image` → adds a photo, re-reads all photos together |
+| POST | `/hands` | multipart `image`, optional `player_name`, `team` → starts a hand scan |
+| POST | `/hands/{id}/photos` | multipart `image` → adds a photo (e.g. a close-up the model asked for) |
+| GET | `/hands/{id}` | latest hand reading |
+| GET | `/hands/{id}/questions` | the model's questions about specific cards + the hand with answers applied |
+| POST | `/hands/{id}/answers` | `{answers: {question_id: value \| null}}` → updated questions + hand |
+| POST | `/boards` | multipart `image`, `taken_from_team` → starts a board scan |
+| POST | `/boards/{id}/photos` | multipart `image`, `taken_from_team` → adds a photo, re-reads all photos together |
 | GET | `/boards/{id}` | latest board reading |
 | GET | `/boards/{id}/questions` | follow-up questions + the board with everything known so far |
 | POST | `/boards/{id}/answers` | `{answers: {question_id: value \| null}}` → updated questions + board |
 
-Errors are always `{"error": {"code", "message", "details?"}}`.
+Images can be HEIC (iPhone), JPEG, PNG, WebP or GIF; HEIC is converted to JPEG and photos
+are rotated/downscaled before being sent to the model.
 
-`/hands/identify` outcomes:
+Errors are always `{"error": {"code", "message", "details?"}}`. Scan errors:
 
 | Status | `code` | Meaning |
 |---|---|---|
-| 200 | — | `cards[]` (`rank`, `suit`, `confidence`), `card_count`, `low_confidence_count`, `notes` |
-| 422 | `no_rack_detected` | no rack/hand in the photo; `message` says how to retake |
-| 422 | `hand_unreadable` | rack found but cards can't be read |
+| 422 | `no_rack_detected` / `no_board_detected` | the photo isn't a rack / a table; `message` says how to retake |
+| 422 | `hand_unreadable` / `board_unreadable` | found it but couldn't read the cards |
 | 422 | `image_rejected` | model declined the image |
 | 400 / 413 | `invalid_image`, `unsupported_image_type`, `image_too_large` | bad upload |
 | 402 | `insufficient_credits` | |
+| 404 / 409 | `scan_not_found`, `scan_failed`, `photo_limit_reached`, `photo_upload_conflict` | |
+| 422 | `unknown_question`, `invalid_answer` | bad answers |
 | 502 / 503 / 500 | `llm_unavailable`, `llm_bad_output`, `llm_rate_limited`, `internal_error` | |
 
-iPhone HEIC photos are converted to JPEG (and downscaled/rotated as needed) before
-being sent to the model.
+## Scans
 
-Credits are charged before the LLM call (cost = `IDENTIFY_HAND_CREDIT_COST`) and refunded
-automatically on any non-200 outcome.
+Hands and boards are both **scans**: built up from one or more photos, charged once on the
+first photo (`HAND_SCAN_CREDIT_COST` / `BOARD_SCAN_CREDIT_COST`, refunded if it can't be
+read), with free extra photos up to `HAND_SCAN_MAX_PHOTOS` / `BOARD_SCAN_MAX_PHOTOS`. Each
+call sees every photo so far and merges them. A photo that can't be used is discarded and
+the scan keeps its previous reading. Photos are stored in Postgres for now.
 
-## Board scans
+Alongside its reading, the model has two ways to resolve doubt:
+
+- **Request another photo** → `status: "needs_more_photos"` and `photo_requests` (hands:
+  instruction strings; boards: structured, see below). At the photo cap the status becomes
+  `incomplete` and questions fill the gaps.
+- **Ask a question about one card** → "which card is this?" (with 2-4 candidates) or "how
+  many identical cards are stacked here?". These go to the player through the questions
+  endpoints and are applied without another model call. Any low-confidence card the model
+  didn't ask about gets a "which card?" question too.
+
+### Board scans
 
 A board scan reads each team's **open melds** (canastas on one side, sambas on the other),
 **scoring piles** (completed melds squared up, only the top card visible: 1000-point
@@ -104,14 +122,17 @@ reading plus the house rules, asking only what the top card can't tell us:
 | samba | suit from the top card | run (4-10 … 8-A) or super samba (4-A, 11 cards) |
 | unknown | — | its kind, then that kind's questions |
 | red-three pile | whether the team has one | how many red 3s (0 if no pile was seen) |
-| unassigned cluster | its location | which team, then its piles' questions |
+| unassigned cluster | its location | which team, then its piles' and melds' questions |
+| open meld | its visible cards | the model's card questions; if cut off, totals (canastas: naturals / jokers / 2s, at least what's seen; sambas: lowest and highest card) |
 
-Each question has an `id`, `prompt` (with team names), `input` (`choice` with `options`,
-or `number` with `min`/`max`), an optional `default`, and the current `answer`. Follow-ups
+Each question has an `id`, a `kind`, `team` and `target` (the card / meld / pile it's
+about), a `prompt` (with team names), the model's `reason` when it asked, `input`
+(`choice` with `options`; `number` with `min`/`max`; or `card`, a code like `"10H"`, `"KS"`,
+`"JOKER"`, with `options` as suggestions), an optional `default`, and the current `answer`. Follow-ups
 appear as soon as the answer they depend on arrives (answers can be sent together), and
-answers that stop applying are dropped. `board` is the resolved board: each pile with
-`rank`/`suit`/`run`, `card_count`, `naturals`, `jokers`, `twos` and `resolved`, plus each
-team's red-three count. Adding a photo resets the answers. A photo that can't be used is discarded and the scan keeps its
+answers that stop applying are dropped. `board` is the resolved board: each pile and open meld with
+`rank`/`suit`, `card_count`, `naturals`, `jokers`, `twos` and `resolved`, plus each team's
+red-three count. For hands, `hand` is the card list with answers applied. Adding a photo resets the answers. A photo that can't be used is discarded and the scan keeps its
 previous reading. Photos are stored in Postgres for now.
 
 ## Layout
@@ -120,8 +141,8 @@ previous reading. Photos are stored in Postgres for now.
 app/
   api/            routers (auth, credits, hands, boards)
   llm/            client + error mapping, image prep, one module per LLM call
-  services/       credit ledger (atomic charge/grant), LLM job lifecycle
-  models.py       users, credit_transactions, llm_jobs, board_scans, board_scan_photos
+  services/       credit ledger, LLM job lifecycle, scan flow, follow-up questions
+  models.py       users, credit_transactions, llm_jobs, scans, scan_photos
   cards.py        Rank / Suit / Card
 alembic/          migrations
 ```

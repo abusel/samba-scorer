@@ -32,7 +32,7 @@ async def start_job(
     model: str,
     input_meta: dict[str, Any],
     cost: int,
-    board_scan_id: uuid.UUID | None = None,
+    scan_id: uuid.UUID | None = None,
 ) -> LlmJob:
     """Add a running job and charge `cost`. The caller commits; nothing is charged if it doesn't."""
     job = LlmJob(
@@ -42,7 +42,7 @@ async def start_job(
         model=model,
         input_meta=input_meta,
         credits_charged=cost,
-        board_scan_id=board_scan_id,
+        scan_id=scan_id,
         started_at=datetime.now(UTC),
     )
     session.add(job)

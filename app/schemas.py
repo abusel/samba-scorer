@@ -8,7 +8,9 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from app.llm.card_schema import ReadCard
 from app.llm.identify_board import PhotoRequest, TeamCards, TeamKey, UnassignedCards
-from app.services.board_questions import AnswerValue, Question, ResolvedBoard
+from app.services.board_questions import ResolvedBoard
+from app.services.hand_questions import ResolvedHand
+from app.services.questions import AnswerValue, Question
 
 
 class RegisterRequest(BaseModel):
@@ -65,14 +67,45 @@ class AdminGrantResponse(BaseModel):
     balance: int
 
 
-class IdentifyHandResponse(BaseModel):
-    job_id: uuid.UUID
-    cards: list[ReadCard]
+ScanStatusOut = Literal["complete", "needs_more_photos", "incomplete"]
+
+
+class SubmitAnswersRequest(BaseModel):
+    # question id -> answer; null clears an answer.
+    answers: dict[str, AnswerValue | None] = Field(min_length=1)
+
+
+# ---- Hand scans ----
+
+
+class HandScanResponse(BaseModel):
+    scan_id: uuid.UUID
+    status: ScanStatusOut
+    photo_count: int
+    max_photos: int
+    can_add_photo: bool
+    player_name: str | None
+    team: TeamKey | None
+    cards: list[ReadCard]  # as read; GET /hands/{id}/questions has them with answers applied
     card_count: int
     low_confidence_count: int
+    # When status isn't "complete": what's unclear and how to take the next photo.
+    photo_requests: list[str]
+    questions_remaining: int
     notes: str | None
-    credits_charged: int
     credit_balance: int
+
+
+class HandQuestionsResponse(BaseModel):
+    scan_id: uuid.UUID
+    scan_status: ScanStatusOut
+    questions: list[Question]
+    remaining: int
+    # The hand with answers applied.
+    hand: ResolvedHand
+
+
+# ---- Board scans ----
 
 
 class TeamBoardOut(TeamCards):
@@ -90,29 +123,25 @@ class PhotoRequestOut(PhotoRequest):
 
 class BoardScanResponse(BaseModel):
     scan_id: uuid.UUID
-    status: Literal["complete", "needs_more_photos", "incomplete"]
+    status: ScanStatusOut
     photo_count: int
     max_photos: int
     can_add_photo: bool
     teams: list[TeamBoardOut]
-    # Cards the model couldn't attribute to a team; the app should ask the player.
+    # Cards the model couldn't attribute to a team; a question asks whose they are.
     unassigned: list[UnassignedCards]
     # When status isn't "complete": what's missing and where to take the next photo.
     photo_requests: list[PhotoRequestOut]
+    questions_remaining: int
     notes: str | None
     credit_balance: int
 
 
 class BoardQuestionsResponse(BaseModel):
     scan_id: uuid.UUID
-    scan_status: Literal["complete", "needs_more_photos", "incomplete"]
+    scan_status: ScanStatusOut
     # Every question for this board, answered or not; `answer` holds the current answer.
     questions: list[Question]
     remaining: int
     # The board with everything known so far filled in; scoring reads this.
     board: ResolvedBoard
-
-
-class SubmitAnswersRequest(BaseModel):
-    # question id -> answer; null clears an answer.
-    answers: dict[str, AnswerValue | None] = Field(min_length=1)

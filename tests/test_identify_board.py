@@ -16,7 +16,7 @@ from app.llm.identify_board import (
     normalize,
 )
 from app.llm.images import prepare_image
-from app.models import BoardScanPhoto, LlmJob
+from app.models import LlmJob, ScanPhoto
 from tests.conftest import fake_response, png_bytes, register
 
 URL = "/api/v1/boards"
@@ -43,7 +43,14 @@ RED_THREES = LlmRedThreePile(cut_off=False, photos=[1])
 
 def empty_output(outcome: str, notes: str | None = None) -> IdentifyBoardLlmOutput:
     return IdentifyBoardLlmOutput(
-        outcome=outcome, team_a=team(), team_b=team(), unassigned=[], complete=False, photo_requests=[], notes=notes
+        outcome=outcome,
+        team_a=team(),
+        team_b=team(),
+        unassigned=[],
+        complete=False,
+        photo_requests=[],
+        questions=[],
+        notes=notes,
     )
 
 
@@ -76,6 +83,7 @@ def first_photo_reading() -> IdentifyBoardLlmOutput:
         unassigned=[],
         complete=False,
         photo_requests=[REQUEST],
+        questions=[],
         notes=None,
     )
 
@@ -93,6 +101,7 @@ def merged_reading() -> IdentifyBoardLlmOutput:
         unassigned=[],
         complete=True,
         photo_requests=[],
+        questions=[],
         notes=None,
     )
 
@@ -103,7 +112,7 @@ async def balance(client, headers) -> int:
 
 async def photo_count() -> int:
     async with get_sessionmaker()() as s:
-        return await s.scalar(select(func.count()).select_from(BoardScanPhoto))
+        return await s.scalar(select(func.count()).select_from(ScanPhoto))
 
 
 def upload():
@@ -244,7 +253,7 @@ async def test_llm_failure_on_first_photo_refunds(client, auth_headers, fake_llm
     assert await balance(client, auth_headers) == 5
     async with get_sessionmaker()() as s:
         [job] = list(await s.scalars(select(LlmJob)))
-    assert job.status == "failed" and job.board_scan_id is not None
+    assert job.status == "failed" and job.scan_id is not None
 
 
 async def test_scans_are_private(client, auth_headers, fake_llm):

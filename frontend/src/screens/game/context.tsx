@@ -2,19 +2,22 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { Outlet, useParams } from "react-router";
 import { ApiError } from "../../api/client";
 import { useGame } from "../../api/hooks";
-import type { Game, IdentifyHandResponse, QuestionAnswers, TablePhotoAnalysis } from "../../api/types";
+import type { BoardScan, Game, HandScan, TeamKey } from "../../api/types";
 import { ErrorScreen, LoadingScreen } from "../../components/ui";
 
-/** One uploaded photo and what the backend made of it. */
-export interface Shot<R> {
-  file: File;
-  previewUrl: string;
+/** A scan (one rack, or the table) built from one or more photos. */
+export interface ScanState<R> {
+  /** Set once the first photo has been read; later photos are added to this scan. */
+  scanId?: string;
+  /** Previews of the photos sent, newest last. */
+  previews: string[];
   status: "reading" | "done" | "error";
+  /** The latest reading (kept while a further photo is being read). */
   result?: R;
   error?: { code: string; message: string };
 }
 
-export const toShotError = (e: unknown): NonNullable<Shot<unknown>["error"]> =>
+export const toShotError = (e: unknown): NonNullable<ScanState<unknown>["error"]> =>
   e instanceof ApiError
     ? { code: e.code, message: e.message }
     : { code: "network_error", message: "Couldn't reach the server. Try again." };
@@ -23,22 +26,13 @@ export interface ScoringDraft {
   perfect30: string[];
   wentOut: string | null;
   /** By player id, for everyone still holding cards. */
-  hands: Record<string, Shot<IdentifyHandResponse>>;
-  /** "board" or a player id (their scoring pile). */
-  table: Record<string, Shot<TablePhotoAnalysis>>;
-  answers: QuestionAnswers;
-  /** Set once tallied, so Results → Edit re-tallies the same hand. */
-  submittedHand: number | null;
+  hands: Record<string, ScanState<HandScan>>;
+  board: (ScanState<BoardScan> & { takenFrom: TeamKey }) | null;
+  /** Set once the round is saved, so going back and editing updates that round. */
+  savedRound: number | null;
 }
 
-const empty = (): ScoringDraft => ({
-  perfect30: [],
-  wentOut: null,
-  hands: {},
-  table: {},
-  answers: {},
-  submittedHand: null,
-});
+const empty = (): ScoringDraft => ({ perfect30: [], wentOut: null, hands: {}, board: null, savedRound: null });
 
 interface Ctx {
   game: Game;
@@ -56,8 +50,9 @@ export function useGameCtx() {
 }
 
 /**
- * Loads the game once for every /games/:gameId/* screen and holds the
- * in-progress hand. The draft is in memory only (it holds File objects).
+ * Loads the game once for every /games/:gameId/* screen and holds the round being
+ * scored. The draft is in memory only (photo previews are object URLs); answers to
+ * follow-up questions are saved on the scans server-side as they're given.
  */
 export function GameLayout() {
   const { gameId = "" } = useParams();
@@ -67,7 +62,7 @@ export function GameLayout() {
   // Revoke preview URLs that are no longer referenced.
   const urls = useRef(new Set<string>());
   useEffect(() => {
-    const live = new Set([...Object.values(draft.hands), ...Object.values(draft.table)].map((s) => s.previewUrl));
+    const live = new Set([...Object.values(draft.hands), ...(draft.board ? [draft.board] : [])].flatMap((s) => s.previews));
     for (const u of urls.current) if (!live.has(u)) URL.revokeObjectURL(u);
     urls.current = live;
   }, [draft]);

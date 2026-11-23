@@ -1,6 +1,7 @@
-import { useNavigate } from "react-router";
-import { Button, Em, Intro, Screen } from "../../components/ui";
-import { currentHandNumber, dealerFor, listNames, seating, teamOf } from "../../lib/game";
+import { useState } from "react";
+import { Navigate, useNavigate } from "react-router";
+import { Button, cx, Em, Intro, Screen } from "../../components/ui";
+import { fmt, listNames, playerById, roundLabel, seating, superSambaChoice, teamOf } from "../../lib/game";
 import { useGameCtx } from "./context";
 import { GameTopBar } from "./GameTopBar";
 
@@ -12,31 +13,42 @@ const SEATS = [
   { left: 16, top: 132, w: 72 },
 ];
 
-const STEPS = [
-  "Shuffle six decks together, jokers included.",
-  "Deal 15 cards to each player.",
-  "Turn one card up to start the discard pile.",
-];
 
 export default function Deal() {
   const { game, draft, resetDraft } = useGameCtx();
   const navigate = useNavigate();
-  const n = currentHandNumber(game);
-  const dealer = dealerFor(game, n);
+  const n = game.next_round;
+  const [superSamba, setSuperSamba] = useState(() => superSambaChoice.get(game.id, n));
+
+  if (game.status === "finished" && game.rounds.length > 0)
+    return <Navigate to={`/games/${game.id}/rounds/${game.rounds.length}`} replace />;
+
+  const dealer = playerById(game, game.next_dealer_id);
   const seats = seating(game);
   const pairs = game.teams.map((t) => listNames(t.players.map((p) => p.name)).replace(" and ", " across from "));
+  const steps = [
+    "Shuffle six decks together, jokers included.",
+    "Deal each player a 15-card hand and a 15-card foot.",
+    "Turn one card up to start the discard pile.",
+    `Opening meld this round: ${fmt(game.next_initial_meld)} points.`,
+  ];
 
-  const scoreHand = () => {
-    // A draft left over from a hand that's already been tallied doesn't carry over.
-    if (draft.submittedHand !== null) resetDraft();
+  const toggleSuperSamba = (on: boolean) => {
+    setSuperSamba(on);
+    superSambaChoice.set(game.id, n, on);
+  };
+
+  const scoreRound = () => {
+    // A draft left over from a round that's already been saved doesn't carry over.
+    if (draft.savedRound !== null) resetDraft();
     navigate(`/games/${game.id}/score/perfect-30`);
   };
 
   return (
     <Screen>
-      <GameTopBar back="/" />
+      <GameTopBar back="/" right={<span className="whitespace-nowrap">{roundLabel(game, n).replace(`Round ${n} `, "")}</span>} />
       <Intro title={<>Shuffle up and <Em>deal</Em>.</>} className="pt-5 pb-0">
-        {dealer.name} deals this hand. Come back when someone goes out.
+        {dealer.name} deals round {n}. Come back when someone goes out.
       </Intro>
 
       <div
@@ -89,7 +101,7 @@ export default function Deal() {
       </div>
 
       <ol className="mx-6 flex flex-col rounded-xl border border-line bg-white px-4 py-1.5">
-        {STEPS.map((step, i) => (
+        {steps.map((step, i) => (
           <li key={i} className="flex items-center gap-3.5 border-line-soft py-3 not-last:border-b">
             <span className="w-4 font-serif text-[17px] font-bold text-accent">{i + 1}</span>
             <span className="text-sm leading-[1.4]">{step}</span>
@@ -97,8 +109,27 @@ export default function Deal() {
         ))}
       </ol>
 
+      <label className="mx-6 mt-3 flex min-h-[60px] cursor-pointer items-center gap-3.5 rounded-xl border border-line bg-white px-4 py-3">
+        <span className="flex flex-1 flex-col gap-0.5">
+          <span className="text-[15px] font-semibold">Super samba round</span>
+          <span className="text-xs leading-[1.4] text-subtle">
+            Decide before you play. A super samba scores 3,000; without one, sambas earn no bonus this round.
+          </span>
+        </span>
+        <input type="checkbox" className="peer sr-only" checked={superSamba} onChange={(e) => toggleSuperSamba(e.target.checked)} />
+        <span
+          aria-hidden="true"
+          className={cx(
+            "relative h-7 w-12 shrink-0 rounded-full transition-colors peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ink",
+            superSamba ? "bg-accent" : "bg-line",
+          )}
+        >
+          <span className={cx("absolute top-0.5 size-6 rounded-full bg-white shadow transition-[left]", superSamba ? "left-[22px]" : "left-0.5")} />
+        </span>
+      </label>
+
       <div className="mt-auto px-6 pt-6 pb-[calc(32px+env(safe-area-inset-bottom))]">
-        <Button className="h-[54px]" onClick={scoreHand}>
+        <Button className="h-[54px]" onClick={scoreRound}>
           Someone went out
         </Button>
       </div>

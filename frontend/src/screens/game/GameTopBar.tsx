@@ -1,17 +1,18 @@
 import type { ReactNode } from "react";
 import { BackButton, TopBar } from "../../components/ui";
-import { currentHandNumber, fmt, teamScore } from "../../lib/game";
+import { fmt } from "../../lib/game";
 import { useGameCtx } from "./context";
 
-export function GameTopBar({ back, right, hand }: { back: string; right?: ReactNode; hand?: number }) {
+export function GameTopBar({ back, right, round }: { back: string; right?: ReactNode; round?: number }) {
   const { game, draft } = useGameCtx();
-  // While re-editing a tallied hand, keep showing that hand's number.
-  const n = hand ?? draft.submittedHand ?? currentHandNumber(game);
+  // While re-editing a saved round, keep showing that round's number.
+  const n = round ?? draft.savedRound ?? game.next_round;
+  const [a, b] = game.teams;
   return (
     <TopBar
       back={<BackButton to={back} />}
-      title={`Hand ${n}`}
-      subtitle={`${game.teams[0].name} ${fmt(teamScore(game, 0))} · ${game.teams[1].name} ${fmt(teamScore(game, 1))}`}
+      title={`Round ${n}`}
+      subtitle={`${a.name} ${fmt(a.score)} · ${b.name} ${fmt(b.score)}`}
       right={right}
     />
   );

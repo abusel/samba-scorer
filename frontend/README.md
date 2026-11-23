@@ -1,38 +1,50 @@
 # Samba Score — frontend
 
 Vite + React 19 + TypeScript, Tailwind v4, React Router v7, TanStack Query v5.
-UI only for now: every call is served by an in-memory mock (persisted to localStorage).
+Talks to the FastAPI backend in the repo root (see ../README.md); there is no mock layer.
 
 ```bash
+# in the repo root: start Postgres + the API on :8010
+docker compose up -d && uv run alembic upgrade head && uv run uvicorn app.main:app --port 8010
+
+# here
 npm install
 npm run dev        # http://localhost:5173  (proxies /api → localhost:8010)
 npm run build      # typecheck + production build
 ```
 
-## Mock vs real backend
+Reading photos needs `ANTHROPIC_API_KEY` in the root `.env`.
 
-All network access goes through `src/api/endpoints.ts`; screens only use the hooks in
-`src/api/hooks.ts`.
+Local manual-testing account (dev database only): `e2e-scorer@example.com` /
+`local-dev-e2e-2026`. Any `you@example.com`-style address works for a new one; the
+backend rejects reserved domains such as `.test`.
 
-- `VITE_USE_MOCKS=false` sends the endpoints that exist today (`/auth/login`,
-  `/auth/register`, `/me`, `/hands/identify`) to FastAPI.
-- Games, table photos, follow-up questions and hand scoring are **mock only**
-  (`TODO(backend)` in `endpoints.ts`); their proposed shapes are in `src/api/types.ts`.
+## How a round is scored
 
-Mock tricks: in the mock, any email + 8-char password registers; a photo named `*blurry*`
-returns `hand_unreadable`, `*table*` returns `no_rack_detected`.
+1. **Deal** — dealer, opening meld (50/90/120/150) and the super-samba choice for the
+   round (kept in localStorage until the round is scored).
+2. **Perfect 30** — players who cut exactly 30 (100 each to their team).
+3. **Went out** — who went out; everyone else still holds a rack.
+4. **Racks** — one hand scan per player (`POST /hands`). If the model asks for a closer
+   shot, *Add photo* adds to the same scan; the shutter starts over.
+5. **Table** — one board scan (`POST /boards`), tagged with whose side each photo is
+   taken from. The model's photo requests show as cards with *Take it from X's side*.
+6. **Questions** — every scan's follow-up questions (choice / number / card), saved as
+   they're answered; follow-ups appear as their parent answers arrive.
+7. **Results** — `POST /games/{id}/rounds` (or `PATCH` when editing); the breakdown,
+   anything still unknown, warnings, and manual adjustments (e.g. an unopened foot).
 
 ## Layout
 
 ```
 src/
-  api/          types, fetch client, endpoints (mock switch), React Query hooks, mock/
+  api/          types (mirror the backend), fetch client, endpoints, React Query hooks
   components/   ui primitives, PlayingCard, PhotoInput, icons
-  lib/          card values, game helpers (seating, dealer rotation, scores)
+  lib/          card values and codes, game helpers (seating, labels, super-samba choice)
   screens/
     SignIn, Welcome
-    setup/      Team1, Team2 (draft held in NewGameLayout)
-    game/       GameLayout (loads game + holds the in-progress hand), Deal, Results
+    setup/      Team1, Team2 (draft held in NewGameLayout; end rule: rounds or target)
+    game/       GameLayout (loads game + holds the round being scored), Deal, Results
     score/      Perfect30, WentOut, HandPhotos, TablePhotos, Questions
 ```
 

@@ -272,3 +272,12 @@ def test_several_perfect_cuts_in_one_round():
     cuts = [PerfectCut(team="A", player="Sam"), PerfectCut(team="A", player="Kim"), PerfectCut(team="B")]
     result = score_round(board(team("A", "Us"), team("B", "Them")), [], RoundInputs(perfect_cuts=cuts))
     assert [t.bonus_points for t in result.teams] == [200, 100]
+
+
+def test_cut_off_meld_of_unclear_kind_counts_visible_cards_with_warning():
+    us = team("A", "Us", melds=[meld("unclear", ["JS", "AS"], cut_off=True)])
+    result = score_round(board(us, team("B", "Them")), [], RoundInputs())
+    a = result.teams[0]
+    assert a.table_points == 30 and result.complete
+    assert a.lines[0].label == "Cards in open unclear meld (visible cards only)"
+    assert "only its visible cards were counted" in result.warnings[0]

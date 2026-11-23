@@ -2,6 +2,7 @@ import { useNavigate } from "react-router";
 import { useGames, useSignOut } from "../api/hooks";
 import { Logo, PlayingCard } from "../components/PlayingCard";
 import { Button, Em, LinkButton, Screen } from "../components/ui";
+import { fmt, roundLabel } from "../lib/game";
 
 const FAN = ["4", "5", "6", "7", "8", "9", "10"] as const;
 
@@ -15,7 +16,11 @@ export default function Welcome() {
     <Screen className="relative">
       <header className="flex h-16 items-center justify-between px-6 pt-5">
         <Logo />
-        <span className="rounded-full border border-line bg-white px-2.5 py-1.5 text-xs text-subtle">First to 10,000</span>
+        {active && (
+          <span className="rounded-full border border-line bg-white px-2.5 py-1.5 text-xs text-subtle">
+            {roundLabel(active, active.next_round)}
+          </span>
+        )}
       </header>
 
       <div aria-hidden="true" className="relative h-[290px] shrink-0">
@@ -34,7 +39,7 @@ export default function Welcome() {
           ))}
         </div>
         <div className="absolute top-[246px] flex w-full justify-center">
-          <span className="rounded-full bg-ink px-3 py-1.5 text-xs font-semibold text-white">Samba · 1,500</span>
+          <span className="rounded-full bg-ink px-3 py-1.5 text-xs font-semibold text-white">Samba · 2,000</span>
         </div>
       </div>
 
@@ -59,7 +64,9 @@ export default function Welcome() {
           className="h-[54px]"
           onClick={() => navigate(active ? `/games/${active.id}/deal` : "/new/team-1?resume=1")}
         >
-          Resume a game
+          {active
+            ? `Resume ${active.teams[0].name} ${fmt(active.teams[0].score)} · ${active.teams[1].name} ${fmt(active.teams[1].score)}`
+            : "Pick up a game in progress"}
         </Button>
         <button
           type="button"

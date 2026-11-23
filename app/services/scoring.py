@@ -196,6 +196,15 @@ def _score_team(
     for meld in melds:
         value = _meld_face_value(meld)
         label = f"Cards in open {_meld_label(meld)}"
+        if value is None and meld.cut_off and meld.kind == "unclear":
+            # No question can pin down a meld of unknown kind, so count what's visible
+            # rather than leave the round unfinishable, and say so.
+            value = sum(card_value(c.rank) for c in meld.cards)
+            label += " (visible cards only)"
+            warnings.append(
+                f"Part of {name}'s {_meld_label(meld)} was out of view; only its visible cards were counted. "
+                "Add an adjustment if it had more."
+            )
         if value is None:
             missing.append(f"{name}: the cards in open {_meld_label(meld)}")
         else:
@@ -279,7 +288,7 @@ def _meld_face_value(meld: ResolvedMeld) -> int | None:
         return meld.naturals * card_value(meld.rank) + meld.jokers * 50 + meld.twos * 20  # type: ignore[operator]
     if meld.kind == "wild_canasta":
         return meld.jokers * 50 + meld.twos * 20  # type: ignore[operator]
-    return None  # a cut-off meld of unclear kind
+    return None
 
 
 def _rack_points(hand: ResolvedHand) -> tuple[int, list[str]]:
@@ -323,4 +332,4 @@ def _meld_label(meld: ResolvedMeld) -> str:
         return f"{meld.rank.value}s canasta"
     if meld.kind == "samba" and meld.suit:
         return f"{meld.suit.value} samba"
-    return meld.kind.replace("_", " ")
+    return "wild canasta" if meld.kind == "wild_canasta" else "unclear meld"

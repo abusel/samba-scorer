@@ -41,7 +41,7 @@ export const router = createBrowserRouter([
           { path: "score/hands", element: <HandPhotos /> },
           { path: "score/table", element: <TablePhotos /> },
           { path: "score/questions", element: <Questions /> },
-          { path: "hands/:handNumber", element: <Results /> },
+          { path: "rounds/:roundNumber", element: <Results /> },
         ],
       },
     ],

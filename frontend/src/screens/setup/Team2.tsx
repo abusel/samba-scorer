@@ -4,8 +4,10 @@ import { Avatar, BackButton, Button, cx, Em, Field, Footer, Intro, Screen, Sheet
 import { TeamCard } from "./TeamCard";
 import { formatScoreInput, parseScore, playerLabel, teamLabel, useNewGameDraft } from "./draft";
 
+const MAX_ROUNDS = 20; // matches the backend's limit
+
 export default function Team2() {
-  const { teams, setTeam, dealer, setDealer } = useNewGameDraft();
+  const { teams, setTeam, dealer, setDealer, end, setEnd } = useNewGameDraft();
   const [t1, t] = teams;
   const navigate = useNavigate();
   const resume = useSearchParams()[0].has("resume") ? "?resume=1" : "";
@@ -14,11 +16,13 @@ export default function Team2() {
   // Deep-linked or refreshed past step 1: start over.
   if (!t1.p1.trim() || !t1.p2.trim()) return <Navigate to={`/new/team-1${resume}`} replace />;
 
-  const ready = t.p1.trim() && t.p2.trim();
+  const target = parseScore(end.target);
+  const ready = t.p1.trim() && t.p2.trim() && (end.type === "rounds" || target > 0);
+  // In seating order (partners across), which is what the backend's dealer index means.
   const dealers = [
     { name: t1.p1, side: 0 as const },
-    { name: t1.p2, side: 0 as const },
     { name: playerLabel(t.p1, 1), side: 1 as const },
+    { name: t1.p2, side: 0 as const },
     { name: playerLabel(t.p2, 2), side: 1 as const },
   ];
 
@@ -30,6 +34,7 @@ export default function Team2() {
           { name: teamLabel(t, 1), starting_score: parseScore(t.score), player_names: [t.p1.trim(), t.p2.trim()] },
         ],
         first_dealer_index: dealer,
+        end: end.type === "rounds" ? { type: "rounds", rounds: end.rounds } : { type: "target", target },
       },
       { onSuccess: (game) => navigate(`/games/${game.id}/deal`, { replace: true }) },
     );
@@ -92,6 +97,64 @@ export default function Team2() {
                 );
               })}
             </div>
+          </div>
+
+          <div className="flex flex-col gap-2 pt-1.5">
+            <span id="end-label" className="text-[13px] font-semibold">
+              How does the game end?
+            </span>
+            <div role="radiogroup" aria-labelledby="end-label" className="grid grid-cols-2 gap-1.5 rounded-[10px] bg-quiet p-1">
+              {(["rounds", "target"] as const).map((type) => (
+                <button
+                  key={type}
+                  type="button"
+                  role="radio"
+                  aria-checked={end.type === type}
+                  onClick={() => setEnd({ type })}
+                  className={cx(
+                    "h-11 rounded-lg border text-sm font-semibold",
+                    end.type === type ? "border-ink bg-ink text-white" : "border-transparent text-ink hover:bg-white",
+                  )}
+                >
+                  {type === "rounds" ? "After set rounds" : "First to a score"}
+                </button>
+              ))}
+            </div>
+            {end.type === "rounds" ? (
+              <div role="group" aria-label="Number of rounds" className="flex items-center justify-between rounded-[10px] bg-quiet p-2">
+                <button
+                  type="button"
+                  aria-label="One fewer round"
+                  disabled={end.rounds <= 1}
+                  onClick={() => setEnd({ rounds: end.rounds - 1 })}
+                  className="flex size-12 items-center justify-center rounded-[10px] border border-line bg-white text-xl text-ink disabled:opacity-40"
+                >
+                  −
+                </button>
+                <span aria-live="polite" className="flex flex-col items-center gap-0.5">
+                  <span className="font-serif text-[28px] leading-none font-bold tabular-nums">{end.rounds}</span>
+                  <span className="text-xs text-subtle">{end.rounds === 1 ? "round" : "rounds"}</span>
+                </span>
+                <button
+                  type="button"
+                  aria-label="One more round"
+                  disabled={end.rounds >= MAX_ROUNDS}
+                  onClick={() => setEnd({ rounds: end.rounds + 1 })}
+                  className="flex size-12 items-center justify-center rounded-[10px] border border-line bg-white text-xl text-ink disabled:opacity-40"
+                >
+                  +
+                </button>
+              </div>
+            ) : (
+              <Field
+                id="target"
+                label="Winning score"
+                className="[&_input]:tabular-nums"
+                inputMode="numeric"
+                value={end.target}
+                onChange={(e) => setEnd({ target: formatScoreInput(e.target.value) })}
+              />
+            )}
           </div>
 
           {create.isError && (

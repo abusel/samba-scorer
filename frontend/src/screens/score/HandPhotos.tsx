@@ -1,22 +1,25 @@
 import { useRef, useState } from "react";
 import { Navigate, useNavigate } from "react-router";
-import { useIdentifyHand } from "../../api/hooks";
-import type { IdentifyHandResponse, Player } from "../../api/types";
-import { ArrowRight, Camera, Check, Retry } from "../../components/icons";
+import { useAddHandPhoto, useStartHandScan } from "../../api/hooks";
+import type { HandScan, Player } from "../../api/types";
+import { ArrowRight, Camera, Check, Plus, Retry } from "../../components/icons";
 import { PhotoInput } from "../../components/PhotoInput";
 import { PlayingCard } from "../../components/PlayingCard";
 import { cx, Em, Screen, Spinner, StepBar } from "../../components/ui";
-import { handValue } from "../../lib/cards";
+import { rackValue } from "../../lib/cards";
 import { partnerOf, playerName, possessive, teamOf } from "../../lib/game";
-import { toShotError, useGameCtx, type Shot } from "../game/context";
+import { toShotError, useGameCtx, type ScanState } from "../game/context";
 import { GameTopBar } from "../game/GameTopBar";
 import { holders } from "./holders";
 
 export default function HandPhotos() {
   const { game, draft, update } = useGameCtx();
   const navigate = useNavigate();
-  const identify = useIdentifyHand();
+  const start = useStartHandScan();
+  const add = useAddHandPhoto();
   const input = useRef<HTMLInputElement>(null);
+  // What the next picked photo is for: a fresh scan (first photo / retake) or an extra photo.
+  const mode = useRef<"new" | "add">("new");
 
   const order = draft.wentOut ? holders(game, draft.wentOut) : [];
   const firstOpen = order.find((p) => draft.hands[p.id]?.status !== "done") ?? order[0];
@@ -30,17 +33,39 @@ export default function HandPhotos() {
   const allDone = order.every((p) => draft.hands[p.id]?.status === "done");
   const nextOpen = order.find((p, i) => i > idx && draft.hands[p.id]?.status !== "done") ?? order.find((p) => draft.hands[p.id]?.status !== "done");
 
+  const pick = (m: "new" | "add") => {
+    mode.current = m;
+    input.current?.click();
+  };
+
   const onPick = (file: File) => {
     const id = active.id;
-    const base = { file, previewUrl: URL.createObjectURL(file) };
-    // Only apply a result if that photo is still the current one for this player.
-    const settle = (s: Shot<IdentifyHandResponse>) =>
-      update((d) => (d.hands[id]?.file === file ? { ...d, hands: { ...d.hands, [id]: s } } : d));
-    update((d) => ({ ...d, hands: { ...d.hands, [id]: { ...base, status: "reading" } } }));
+    const previewUrl = URL.createObjectURL(file);
+    const prev = draft.hands[id];
+    const adding = mode.current === "add" && prev?.scanId && prev.result?.can_add_photo;
+    const previews = adding ? [...prev.previews, previewUrl] : [previewUrl];
+    // Only apply a result if that photo is still the newest one for this player.
+    const settle = (s: Partial<ScanState<HandScan>>) =>
+      update((d) => {
+        const cur = d.hands[id];
+        if (cur?.previews.at(-1) !== previewUrl) return d;
+        return { ...d, hands: { ...d.hands, [id]: { ...cur, ...s } } };
+      });
+    update((d) => ({
+      ...d,
+      hands: {
+        ...d.hands,
+        [id]: adding ? { ...prev, previews, status: "reading", error: undefined } : { previews, status: "reading" },
+      },
+    }));
     // mutateAsync (not mutate) so every in-flight photo settles, even after switching player.
-    identify.mutateAsync(file).then(
-      (result) => settle({ ...base, status: "done", result }),
-      (e: unknown) => settle({ ...base, status: "error", error: toShotError(e) }),
+    const read = adding
+      ? add.mutateAsync({ scanId: prev.scanId!, image: file })
+      : start.mutateAsync({ image: file, playerName: active.name, team: teamOf(game, id).team.key });
+    read.then(
+      (result) => settle({ scanId: result.scan_id, status: "done", result, error: undefined }),
+      // An extra photo that fails leaves the scan's previous reading in place.
+      (e: unknown) => settle({ status: adding ? "done" : "error", error: toShotError(e), ...(adding ? { previews: prev.previews } : {}) }),
     );
   };
 
@@ -69,6 +94,20 @@ export default function HandPhotos() {
 
       <Viewfinder shot={shot} name={active.name} />
 
+      {shot?.status === "done" && shot.result?.photo_requests.length && shot.result.can_add_photo ? (
+        <div className="mx-6 mt-3 flex items-center gap-3 rounded-xl border border-line bg-white py-2.5 pr-2.5 pl-4">
+          <span className="flex-1 text-[13px] leading-[1.4]">{shot.result.photo_requests[0]}</span>
+          <button
+            type="button"
+            onClick={() => pick("add")}
+            className="flex h-10 shrink-0 items-center gap-1.5 rounded-[10px] bg-accent px-3.5 text-[13px] font-semibold text-white hover:bg-accent-hover"
+          >
+            <Plus size={16} />
+            Add photo
+          </button>
+        </div>
+      ) : null}
+
       <div role="tablist" aria-label="Hands to photograph" className="flex flex-wrap items-center justify-center gap-2 px-6 pt-[18px]">
         {order.map((p) => (
           <PlayerChip key={p.id} player={p} side={teamOf(game, p.id).teamIndex} active={p.id === active.id} status={draft.hands[p.id]?.status} onClick={() => setActiveId(p.id)} />
@@ -76,14 +115,14 @@ export default function HandPhotos() {
       </div>
 
       <div className="mt-auto grid grid-cols-3 items-center px-8 pt-6 pb-[calc(34px+env(safe-area-inset-bottom))]">
-        <RoundAction label="Retake" disabled={!shot || shot.status === "reading"} onClick={() => input.current?.click()} className="justify-self-start">
+        <RoundAction label="Retake" disabled={!shot || shot.status === "reading"} onClick={() => pick("new")} className="justify-self-start">
           <Retry size={22} />
         </RoundAction>
 
         <button
           type="button"
           aria-label={shot ? `Retake photo of ${possessive(active.name)} hand` : `Take or choose a photo of ${possessive(active.name)} hand`}
-          onClick={() => input.current?.click()}
+          onClick={() => pick("new")}
           disabled={shot?.status === "reading"}
           className="flex size-[78px] items-center justify-center justify-self-center rounded-full border-4 border-ink disabled:opacity-40"
         >
@@ -105,11 +144,13 @@ export default function HandPhotos() {
   );
 }
 
-function Viewfinder({ shot, name }: { shot?: Shot<IdentifyHandResponse>; name: string }) {
-  const cards = shot?.result?.cards ?? [];
+function Viewfinder({ shot, name }: { shot?: ScanState<HandScan>; name: string }) {
+  const result = shot?.result;
+  const cards = result?.cards ?? [];
   const n = cards.length;
   const step = n > 1 ? Math.min(44, 250 / (n - 1)) : 0;
-  const unsure = shot?.result?.low_confidence_count ?? 0;
+  const unsure = result?.low_confidence_count ?? 0;
+  const preview = shot?.previews.at(-1);
 
   const label =
     shot?.status === "done"
@@ -122,11 +163,11 @@ function Viewfinder({ shot, name }: { shot?: Shot<IdentifyHandResponse>; name: s
 
   return (
     <div role="img" aria-label={label} className="relative mx-6 h-[352px] shrink-0 overflow-hidden rounded-[20px] bg-ink shadow-dark">
-      {shot && (
+      {preview && (
         <img
-          src={shot.previewUrl}
+          src={preview}
           alt=""
-          className={cx("absolute inset-0 size-full object-cover transition-opacity", shot.status === "done" ? "opacity-25" : "opacity-70")}
+          className={cx("absolute inset-0 size-full object-cover transition-opacity", shot?.status === "done" ? "opacity-25" : "opacity-70")}
         />
       )}
       {(["top-4 left-4 border-t-3 border-l-3 rounded-tl-[10px]", "top-4 right-4 border-t-3 border-r-3 rounded-tr-[10px]", "bottom-4 left-4 border-b-3 border-l-3 rounded-bl-[10px]", "bottom-4 right-4 border-b-3 border-r-3 rounded-br-[10px]"] as const).map((c) => (
@@ -143,7 +184,7 @@ function Viewfinder({ shot, name }: { shot?: Shot<IdentifyHandResponse>; name: s
         {shot?.status === "done" && (
           <Badge>
             <span className="size-2 rounded-full bg-accent" />
-            {n} cards found · −{handValue(cards)}
+            {n} cards found · −{rackValue(cards)}
             {unsure > 0 && <span className="text-[#B45309]">· {unsure} unsure</span>}
           </Badge>
         )}
@@ -181,12 +222,14 @@ function Viewfinder({ shot, name }: { shot?: Shot<IdentifyHandResponse>; name: s
         </div>
       )}
 
-      <div className="absolute bottom-10 flex w-full justify-center px-10 text-center">
-        <span className="text-xs text-on-ink">
-          {shot?.status === "error"
-            ? shot.error?.message
+      <div className="absolute bottom-6 flex w-full flex-col items-center gap-2.5 px-8 text-center">
+        <span className="line-clamp-3 text-xs leading-[1.4] text-on-ink">
+          {shot?.error
+            ? shot.error.message
             : shot?.status === "done"
-              ? (shot.result?.notes ?? (unsure ? "Cards with an amber outline were hard to read. Retake if they look wrong." : "Looks good."))
+              ? (result?.photo_requests[0] ??
+                result?.notes ??
+                (unsure ? "Cards with an amber outline were hard to read; we'll ask about them at the end." : "Looks good."))
               : shot?.status === "reading"
                 ? "This takes a few seconds."
                 : null}
@@ -208,7 +251,7 @@ function PlayerChip({ player, side, active, status, onClick }: {
   player: Player;
   side: 0 | 1;
   active: boolean;
-  status?: Shot<unknown>["status"];
+  status?: ScanState<unknown>["status"];
   onClick: () => void;
 }) {
   return (

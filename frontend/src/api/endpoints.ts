@@ -1,52 +1,77 @@
-/**
- * The one place the UI talks to the backend. Hooks call these; flip
- * VITE_USE_MOCKS=false to send the endpoints that exist today to FastAPI.
- */
-import { request, USE_MOCKS } from "./client";
-import * as mock from "./mock";
+/** The one place the UI talks to the backend. Screens use the hooks in ./hooks. */
+import { request } from "./client";
 import type {
-  FollowUpQuestion,
+  AnswerValue,
+  BoardQuestions,
+  BoardScan,
   Game,
-  HandResult,
-  IdentifyHandResponse,
+  HandQuestions,
+  HandScan,
   NewGameRequest,
-  SubmitHandRequest,
-  TablePhotoAnalysis,
-  TableShotKind,
+  Round,
+  RoundRequest,
+  RoundUpdate,
+  TeamKey,
   TokenResponse,
   User,
 } from "./types";
 
-const json = (body: unknown): RequestInit => ({ method: "POST", body: JSON.stringify(body) });
+const json = (body: unknown, method = "POST"): RequestInit => ({ method, body: JSON.stringify(body) });
 
-// ---- exist on the backend ---------------------------------------------------
-
-export const login = (email: string, password: string): Promise<TokenResponse> =>
-  USE_MOCKS ? mock.login(email, password) : request("/auth/login", json({ email, password }));
-
-export const register = (email: string, password: string): Promise<TokenResponse> =>
-  USE_MOCKS ? mock.register(email, password) : request("/auth/register", json({ email, password }));
-
-export const me = (): Promise<User> => (USE_MOCKS ? mock.me() : request("/me"));
-
-export function identifyHand(image: File): Promise<IdentifyHandResponse> {
-  if (USE_MOCKS) return mock.identifyHand(image);
-  const form = new FormData();
-  form.append("image", image);
-  return request("/hands/identify", { method: "POST", body: form });
+function form(fields: Record<string, string | File | null | undefined>): RequestInit {
+  const body = new FormData();
+  for (const [k, v] of Object.entries(fields)) if (v != null) body.append(k, v);
+  return { method: "POST", body };
 }
 
-// ---- TODO(backend): not built yet, mock only ---------------------------------
+// ---- auth -------------------------------------------------------------------
 
-export const listGames = (): Promise<Game[]> => mock.listGames();
-export const getGame = (id: string): Promise<Game> => mock.getGame(id);
-export const createGame = (body: NewGameRequest): Promise<Game> => mock.createGame(body);
+export const login = (email: string, password: string): Promise<TokenResponse> =>
+  request("/auth/login", json({ email, password }));
 
-export const analyzeTablePhoto = (image: File, kind: TableShotKind, playerId: string | null): Promise<TablePhotoAnalysis> =>
-  mock.analyzeTablePhoto(image, kind, playerId);
+export const register = (email: string, password: string): Promise<TokenResponse> =>
+  request("/auth/register", json({ email, password }));
 
-export const getQuestions = (gameId: string, wentOutPlayerId: string): Promise<FollowUpQuestion[]> =>
-  mock.getQuestions(gameId, wentOutPlayerId);
+export const me = (): Promise<User> => request("/me");
 
-export const submitHand = (gameId: string, body: SubmitHandRequest, replaceNumber?: number): Promise<HandResult> =>
-  mock.submitHand(gameId, body, replaceNumber);
+// ---- games ------------------------------------------------------------------
+
+export const listGames = (): Promise<Game[]> => request("/games");
+export const getGame = (id: string): Promise<Game> => request(`/games/${id}`);
+export const createGame = (body: NewGameRequest): Promise<Game> => request("/games", json(body));
+
+export const getRound = (gameId: string, n: number): Promise<Round> => request(`/games/${gameId}/rounds/${n}`);
+export const createRound = (gameId: string, body: RoundRequest): Promise<Round> =>
+  request(`/games/${gameId}/rounds`, json(body));
+export const updateRound = (gameId: string, n: number, body: RoundUpdate): Promise<Round> =>
+  request(`/games/${gameId}/rounds/${n}`, json(body, "PATCH"));
+
+// ---- hand scans (one player's rack) ------------------------------------------
+
+export const startHandScan = (image: File, playerName: string, team: TeamKey): Promise<HandScan> =>
+  request("/hands", form({ image, player_name: playerName, team }));
+
+export const addHandPhoto = (scanId: string, image: File): Promise<HandScan> =>
+  request(`/hands/${scanId}/photos`, form({ image }));
+
+export const getHandQuestions = (scanId: string): Promise<HandQuestions> => request(`/hands/${scanId}/questions`);
+
+export const answerHand = (scanId: string, answers: Record<string, AnswerValue | null>): Promise<HandQuestions> =>
+  request(`/hands/${scanId}/answers`, json({ answers }));
+
+// ---- board scans (the table) ----------------------------------------------------
+
+export const startBoardScan = (
+  image: File,
+  takenFromTeam: TeamKey,
+  teamNames: [string, string],
+): Promise<BoardScan> =>
+  request("/boards", form({ image, taken_from_team: takenFromTeam, team_a_name: teamNames[0], team_b_name: teamNames[1] }));
+
+export const addBoardPhoto = (scanId: string, image: File, takenFromTeam: TeamKey): Promise<BoardScan> =>
+  request(`/boards/${scanId}/photos`, form({ image, taken_from_team: takenFromTeam }));
+
+export const getBoardQuestions = (scanId: string): Promise<BoardQuestions> => request(`/boards/${scanId}/questions`);
+
+export const answerBoard = (scanId: string, answers: Record<string, AnswerValue | null>): Promise<BoardQuestions> =>
+  request(`/boards/${scanId}/answers`, json({ answers }));

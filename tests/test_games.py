@@ -137,7 +137,7 @@ async def test_round_validation(client, auth_headers, fake_llm):
 async def test_bad_game_requests(client, auth_headers):
     r = await client.post("/api/v1/games", json=new_game(end={"type": "rounds"}), headers=auth_headers)
     assert r.status_code == 422
-    r = await client.post("/api/v1/games", json=new_game(end={"type": "rounds", "rounds": 5}), headers=auth_headers)
+    r = await client.post("/api/v1/games", json=new_game(end={"type": "rounds", "rounds": 21}), headers=auth_headers)
     assert r.status_code == 422
 
 

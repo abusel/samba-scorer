@@ -239,3 +239,13 @@ async def test_board_scan_reports_questions_remaining(client, auth_headers, fake
     assert body["questions_remaining"] == len(
         (await client.get(f"/api/v1/boards/{body['scan_id']}/questions", headers=auth_headers)).json()["questions"]
     )
+
+
+def test_suitless_card_answer_is_accepted():
+    # The model read a jack but not its suit; its own suggestion ("J") must be a valid answer.
+    reading = hand([rc("J", None, "low")])
+    q = build_hand_questions(reading, {}).questions[0]
+    assert q.default == "J"
+    answers = apply_hand_answers(reading, {}, {"c0.card": q.default})
+    [card] = build_hand_questions(reading, answers).hand.cards
+    assert (card.rank, card.suit, card.answered) == ("J", None, True)

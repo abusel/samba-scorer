@@ -1,16 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { tokenStore } from "./client";
 import * as api from "./endpoints";
-import type { NewGameRequest, SubmitHandRequest, TableShotKind } from "./types";
+import type { AnswerValue, NewGameRequest, Round, RoundRequest, RoundUpdate, TeamKey } from "./types";
 
 export const keys = {
   me: ["me"] as const,
   games: ["games"] as const,
   game: (id: string) => ["games", id] as const,
-  questions: (gameId: string, wentOutId: string) => ["games", gameId, "questions", wentOutId] as const,
+  round: (gameId: string, n: number) => ["games", gameId, "rounds", n] as const,
+  handQuestions: (scanId: string) => ["scans", scanId, "questions"] as const,
+  boardQuestions: (scanId: string) => ["scans", scanId, "questions"] as const,
 };
 
-// ---- auth -----------------------------------------------------------------
+// ---- auth -------------------------------------------------------------------
 
 export function useMe() {
   return useQuery({
@@ -42,7 +44,7 @@ export function useSignOut() {
   };
 }
 
-// ---- games ----------------------------------------------------------------
+// ---- games ------------------------------------------------------------------
 
 export const useGames = () => useQuery({ queryKey: keys.games, queryFn: api.listGames });
 
@@ -59,29 +61,62 @@ export function useCreateGame() {
   });
 }
 
-// ---- scoring a hand -------------------------------------------------------
+export const useRound = (gameId: string, n: number) =>
+  useQuery({ queryKey: keys.round(gameId, n), queryFn: () => api.getRound(gameId, n) });
 
-export const useIdentifyHand = () => useMutation({ mutationFn: (image: File) => api.identifyHand(image) });
-
-export const useAnalyzeTablePhoto = () =>
-  useMutation({
-    mutationFn: (v: { image: File; kind: TableShotKind; playerId: string | null }) =>
-      api.analyzeTablePhoto(v.image, v.kind, v.playerId),
-  });
-
-export const useQuestions = (gameId: string, wentOutId: string | null) =>
-  useQuery({
-    queryKey: keys.questions(gameId, wentOutId ?? ""),
-    queryFn: () => api.getQuestions(gameId, wentOutId!),
-    enabled: !!wentOutId,
-    staleTime: Infinity,
-  });
-
-export function useSubmitHand(gameId: string) {
+/** Create a round, or update it when `number` is given; keeps the game and round caches fresh. */
+export function useSaveRound(gameId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { body: SubmitHandRequest; replaceNumber?: number }) =>
-      api.submitHand(gameId, v.body, v.replaceNumber),
-    onSuccess: () => qc.invalidateQueries({ queryKey: keys.games }),
+    mutationFn: (v: { number?: number; body: RoundRequest | RoundUpdate }) =>
+      v.number ? api.updateRound(gameId, v.number, v.body) : api.createRound(gameId, v.body as RoundRequest),
+    onSuccess: (round: Round) => {
+      qc.setQueryData(keys.round(gameId, round.number), round);
+      qc.setQueryData(keys.game(gameId), round.game);
+      void qc.invalidateQueries({ queryKey: keys.games, exact: true });
+    },
+  });
+}
+
+// ---- scans ------------------------------------------------------------------
+
+export const useStartHandScan = () =>
+  useMutation({
+    mutationFn: (v: { image: File; playerName: string; team: TeamKey }) =>
+      api.startHandScan(v.image, v.playerName, v.team),
+  });
+
+export const useAddHandPhoto = () =>
+  useMutation({ mutationFn: (v: { scanId: string; image: File }) => api.addHandPhoto(v.scanId, v.image) });
+
+export const useStartBoardScan = () =>
+  useMutation({
+    mutationFn: (v: { image: File; takenFromTeam: TeamKey; teamNames: [string, string] }) =>
+      api.startBoardScan(v.image, v.takenFromTeam, v.teamNames),
+  });
+
+export const useAddBoardPhoto = () =>
+  useMutation({
+    mutationFn: (v: { scanId: string; image: File; takenFromTeam: TeamKey }) =>
+      api.addBoardPhoto(v.scanId, v.image, v.takenFromTeam),
+  });
+
+export const useHandQuestions = (scanId: string) =>
+  useQuery({ queryKey: keys.handQuestions(scanId), queryFn: () => api.getHandQuestions(scanId) });
+
+export const useBoardQuestions = (scanId: string | undefined) =>
+  useQuery({
+    queryKey: keys.boardQuestions(scanId ?? ""),
+    queryFn: () => api.getBoardQuestions(scanId!),
+    enabled: !!scanId,
+  });
+
+/** Answer a scan's questions; the response (with any follow-ups) replaces the cached list. */
+export function useAnswer(kind: "hand" | "board", scanId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (answers: Record<string, AnswerValue | null>) =>
+      kind === "hand" ? api.answerHand(scanId, answers) : api.answerBoard(scanId, answers),
+    onSuccess: (data) => qc.setQueryData(["scans", scanId, "questions"], data),
   });
 }

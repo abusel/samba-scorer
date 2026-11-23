@@ -48,6 +48,10 @@ uv run ruff check .
 | GET | `/boards/{id}` | latest board reading |
 | GET | `/boards/{id}/questions` | follow-up questions + the board with everything known so far |
 | POST | `/boards/{id}/answers` | `{answers: {question_id: value \| null}}` → updated questions + board |
+| POST | `/games` | teams, players, starting scores, first dealer, `end` (`{type:"rounds",rounds}` or `{type:"target",target}`) |
+| GET | `/games`, `/games/{id}` | games with every round's totals, next dealer and opening meld, status, leader |
+| POST | `/games/{id}/rounds` | score the next round: board scan, racks by player, who went out, perfect cuts, super-samba round |
+| GET / PATCH | `/games/{id}/rounds/{n}` | a round's breakdown / change its scans or inputs (adjustments, etc.) |
 | POST | `/scores` | `{board_scan_id, hands: [{scan_id, team?}], round}` → scored round (no LLM call) |
 | GET | `/scores/{id}` | the breakdown, recomputed from the scans' current answers |
 | PATCH | `/scores/{id}` | replace `hands` and/or `round` (went out, perfect cut, super-samba round, adjustments) |
@@ -185,6 +189,11 @@ Model and effort are set per call type (`HAND_LLM_MODEL`/`HAND_LLM_EFFORT`,
 
 A scored round (4 racks + 1 board, one photo each) is about $0.10 with the defaults.
 Based on one photo of each, so worth re-checking on more tables.
+
+## Frontend
+
+`frontend/` is the phone web app (see `frontend/README.md`); `npm run dev` there proxies
+`/api` to this server on :8010.
 
 ## Layout
 

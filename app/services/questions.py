@@ -82,7 +82,8 @@ def is_valid(q: Question, value: AnswerValue) -> bool:
     if q.input == "choice":
         return isinstance(value, str) and any(o.value == value for o in q.options or [])
     if q.input == "card":
-        return isinstance(value, str) and parse_card_code(value) is not None
+        # A bare rank ("J") is fine: the suit couldn't be seen, and points depend on rank.
+        return isinstance(value, str) and parse_card_code(value, allow_unknown_suit=True) is not None
     return (
         isinstance(value, int)
         and not isinstance(value, bool)
@@ -95,7 +96,7 @@ def invalid_message(q: Question) -> str:
     if q.input == "choice":
         return "Pick one of: " + ", ".join(o.value for o in q.options or []) + "."
     if q.input == "card":
-        return 'Enter a card like "10H", "KS" or "JOKER".'
+        return 'Enter a card like "10H", "KS", "JOKER", or just a rank like "J".'
     return f"Enter a whole number from {q.min} to {q.max}."
 
 
@@ -115,7 +116,7 @@ class QuestionCollector:
 
     def ask_card(self, q: Question) -> Card | None:
         value = self.ask(q)
-        return parse_card_code(value) if isinstance(value, str) else None
+        return parse_card_code(value, allow_unknown_suit=True) if isinstance(value, str) else None
 
     @property
     def remaining(self) -> int:

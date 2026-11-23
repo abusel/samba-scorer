@@ -34,6 +34,7 @@ from app.services.scoring import Adjustment, PerfectCut, RoundInputs
 router = APIRouter(tags=["games"])
 
 Name = Annotated[str, Field(min_length=1, max_length=40)]
+MAX_ROUNDS = 20
 # Initial-meld minimum by round (rounds after the 4th keep the last value).
 INITIAL_MELD = [50, 90, 120, 150]
 
@@ -49,7 +50,7 @@ class NewTeam(BaseModel):
 
 class EndRule(BaseModel):
     type: Literal["rounds", "target"]
-    rounds: int | None = Field(default=None, ge=1, le=4)
+    rounds: int | None = Field(default=None, ge=1, le=MAX_ROUNDS)
     target: int | None = Field(default=None, ge=1, le=1_000_000)
 
     @model_validator(mode="after")

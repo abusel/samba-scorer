@@ -1,19 +1,31 @@
 /**
- * API shapes. Auth, credits and identify-hand mirror app/schemas.py exactly.
- * Games / hands / table photos / questions don't exist on the backend yet; those
- * shapes are this UI's proposal and will change when the endpoints land.
+ * API shapes. Each mirrors a response or request model in the FastAPI backend
+ * (app/schemas.py, app/api/*.py, app/services/*.py); keep them in step.
  */
 
-// ---- Mirrors the backend --------------------------------------------------
+// ---- cards ------------------------------------------------------------------
 
 export type Rank = "A" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10" | "J" | "Q" | "K" | "JOKER";
 export type Suit = "hearts" | "diamonds" | "clubs" | "spades";
+export type TeamKey = "A" | "B";
 
-export interface IdentifiedCard {
+export interface Card {
   rank: Rank;
+  /** null for jokers, or a card whose suit couldn't be seen. */
   suit: Suit | null;
+}
+
+/** A card as read from a photo. */
+export interface ReadCard extends Card {
   confidence: "high" | "low";
 }
+
+/** A card with the player's answers applied. */
+export interface ResolvedCard extends Card {
+  answered: boolean;
+}
+
+// ---- auth -------------------------------------------------------------------
 
 export interface TokenResponse {
   access_token: string;
@@ -29,22 +41,188 @@ export interface User {
   created_at: string;
 }
 
-export interface IdentifyHandResponse {
-  job_id: string;
-  cards: IdentifiedCard[];
-  card_count: number;
-  low_confidence_count: number;
-  notes: string | null;
-  credits_charged: number;
-  credit_balance: number;
-}
-
 /** Every backend error body is `{"error": {...}}`. */
 export interface ApiErrorBody {
   error: { code: string; message: string; details?: unknown };
 }
 
-// ---- Proposed (no backend yet) -------------------------------------------
+// ---- follow-up questions ------------------------------------------------------
+
+export type AnswerValue = number | string;
+
+export interface QuestionOption {
+  value: string;
+  label: string;
+}
+
+export interface Question {
+  id: string;
+  kind: string;
+  team: TeamKey | null;
+  /** What it's about: a card ("c3", "A.m1.c2"), a meld ("A.m1"), a pile ("A.p0"), or null. */
+  target: string | null;
+  prompt: string;
+  /** Why the model asked, when it did. */
+  reason: string | null;
+  /** choice: one of `options`. number: whole number in [min, max]. card: a code like "10H" or "JOKER". */
+  input: "choice" | "number" | "card";
+  options: QuestionOption[] | null;
+  min: number | null;
+  max: number | null;
+  default: AnswerValue | null;
+  answer: AnswerValue | null;
+}
+
+// ---- scans ----------------------------------------------------------------
+
+export type ScanStatus = "complete" | "needs_more_photos" | "incomplete";
+
+export interface HandScan {
+  scan_id: string;
+  status: ScanStatus;
+  photo_count: number;
+  max_photos: number;
+  can_add_photo: boolean;
+  player_name: string | null;
+  team: TeamKey | null;
+  cards: ReadCard[];
+  card_count: number;
+  low_confidence_count: number;
+  /** What's unclear and how to take the next photo. */
+  photo_requests: string[];
+  questions_remaining: number;
+  notes: string | null;
+  credit_balance: number;
+}
+
+export interface HandQuestions {
+  scan_id: string;
+  scan_status: ScanStatus;
+  questions: Question[];
+  remaining: number;
+  hand: { cards: ResolvedCard[]; card_count: number; complete: boolean };
+}
+
+export type MeldKind = "canasta" | "samba" | "wild_canasta" | "unclear";
+export type PileCategory = "samba" | "sevens" | "wild" | "clean" | "dirty" | "unknown";
+export type Zone = "open_melds" | "scoring_piles" | "red_threes" | "table";
+
+export interface Meld {
+  kind: MeldKind;
+  rank: Rank | null;
+  suit: Suit | null;
+  cards: ReadCard[];
+  cut_off: boolean;
+  photos: number[];
+}
+
+export interface Pile {
+  category: PileCategory;
+  top_card: ReadCard | null;
+  cut_off: boolean;
+  photos: number[];
+}
+
+export interface TeamCards {
+  open_melds: Meld[];
+  scoring_piles: Pile[];
+  red_three_pile: { cut_off: boolean; photos: number[] } | null;
+}
+
+export interface BoardTeam extends TeamCards {
+  key: TeamKey;
+  name: string;
+}
+
+export interface PhotoRequest {
+  team: TeamKey | null;
+  zone: Zone;
+  shoot_from_team: TeamKey | null;
+  reason: string;
+  team_name: string | null;
+  shoot_from_team_name: string | null;
+  /** Ready to show, e.g. "… Take another photo of Us's scoring piles from Us's side of the table." */
+  message: string;
+}
+
+export interface BoardScan {
+  scan_id: string;
+  status: ScanStatus;
+  photo_count: number;
+  max_photos: number;
+  can_add_photo: boolean;
+  teams: [BoardTeam, BoardTeam];
+  unassigned: (TeamCards & { location: string })[];
+  photo_requests: PhotoRequest[];
+  questions_remaining: number;
+  notes: string | null;
+  credit_balance: number;
+}
+
+export interface BoardQuestions {
+  scan_id: string;
+  scan_status: ScanStatus;
+  questions: Question[];
+  remaining: number;
+}
+
+// ---- scoring ----------------------------------------------------------------
+
+export type LineKind =
+  | "pile_bonus"
+  | "red_threes"
+  | "perfect_cut"
+  | "going_out"
+  | "table_cards"
+  | "rack_cards"
+  | "adjustment";
+
+export interface LineItem {
+  kind: LineKind;
+  label: string;
+  points: number;
+}
+
+export interface TeamScore {
+  key: TeamKey;
+  name: string;
+  bonus_points: number;
+  table_points: number;
+  rack_points: number;
+  adjustment_points: number;
+  total: number;
+  lines: LineItem[];
+  closed: Record<string, number>;
+  can_go_out: boolean;
+  missing: string[];
+}
+
+export interface Adjustment {
+  team: TeamKey;
+  points: number;
+  note: string;
+}
+
+export interface RoundInputs {
+  super_samba_round: boolean;
+  went_out: TeamKey | null;
+  perfect_cuts: { team: TeamKey; player: string | null }[];
+  adjustments: Adjustment[];
+}
+
+export interface ScoreBreakdown {
+  score_id: string;
+  board_scan_id: string;
+  hands: { scan_id: string; team: TeamKey; player_name: string | null }[];
+  round: RoundInputs;
+  teams: [TeamScore, TeamScore];
+  /** Nothing below is unknown any more. */
+  complete: boolean;
+  missing: string[];
+  warnings: string[];
+}
+
+// ---- games ------------------------------------------------------------------
 
 export interface Player {
   id: string;
@@ -52,42 +230,43 @@ export interface Player {
 }
 
 export interface Team {
-  id: string;
+  key: TeamKey;
   name: string;
   /** Score carried in when picking up a game midway; 0 for a fresh game. */
   starting_score: number;
   players: [Player, Player];
+  /** Starting score plus every round so far. */
+  score: number;
 }
 
-export interface TeamTotals {
-  sambas: number;
-  canastas: number;
-  melded_cards: number;
-  going_out: number;
-  perfect_30: number;
-  left_in_hand: number;
-  total: number;
-}
+export type EndRule =
+  | { type: "rounds"; rounds: number; target?: null }
+  | { type: "target"; target: number; rounds?: null };
 
-export interface HandResult {
-  id: string;
+export interface RoundSummary {
   number: number;
+  score_id: string;
   dealer_id: string;
-  went_out_player_id: string;
-  went_out_with_samba: boolean;
-  perfect_30_player_ids: string[];
-  /** Keyed by team id. */
-  totals: Record<string, TeamTotals>;
-  created_at: string;
+  went_out_player_id: string | null;
+  perfect_cut_player_ids: string[];
+  super_samba_round: boolean;
+  totals: Record<TeamKey, number>;
+  complete: boolean;
 }
 
 export interface Game {
   id: string;
-  target_score: number;
   teams: [Team, Team];
+  /** Player ids clockwise: A1, B1, A2, B2 (partners sit across). */
+  seating: string[];
   first_dealer_id: string;
-  hands: HandResult[];
+  end: EndRule;
+  rounds: RoundSummary[];
+  next_round: number;
+  next_dealer_id: string;
+  next_initial_meld: number;
   status: "active" | "finished";
+  leader: TeamKey | null;
   created_at: string;
 }
 
@@ -96,55 +275,29 @@ export interface NewGameRequest {
     { name: string; starting_score: number; player_names: [string, string] },
     { name: string; starting_score: number; player_names: [string, string] },
   ];
-  /** Index into the seating order [t1p1, t1p2, t2p1, t2p2]. */
+  /** Index into the seating order [A1, B1, A2, B2]. */
   first_dealer_index: number;
+  end: { type: "rounds"; rounds: number } | { type: "target"; target: number };
 }
 
-export type TableShotKind = "board" | "scoring_pile";
-
-export interface TablePhotoAnalysis {
-  id: string;
-  kind: TableShotKind;
-  player_id: string | null;
-  /** Short human summary, e.g. "11 melds found". */
-  summary: string;
+export interface RoundRequest {
+  board_scan_id: string;
+  /** Racks of the players still holding cards. */
+  hands: { player_id: string; scan_id: string }[];
+  went_out_player_id: string | null;
+  perfect_cut_player_ids: string[];
+  super_samba_round: boolean;
+  adjustments: Adjustment[];
 }
 
-export type FollowUpQuestion =
-  | {
-      id: string;
-      kind: "count";
-      team_id: string;
-      context: string;
-      prompt: string;
-      min: number;
-      max: number;
-      default: number;
-      unit: [singular: string, plural: string];
-      /**
-       * Hint template. `{n}` = current value, `{rest}` = max - n, and
-       * `{n:one|many}` / `{rest:one|many}` pick a phrase by plurality.
-       */
-      note: string | null;
-    }
-  | {
-      id: string;
-      kind: "choice";
-      team_id: string;
-      context: string;
-      prompt: string;
-      options: { value: string; label: string }[];
-      default: string;
-      note: string | null;
-    };
+export type RoundUpdate = Partial<RoundRequest> & { clear_went_out?: boolean };
 
-export type QuestionAnswers = Record<string, number | string>;
-
-export interface SubmitHandRequest {
-  went_out_player_id: string;
-  perfect_30_player_ids: string[];
-  /** identify-hand job id per player still holding cards. */
-  hand_job_ids: Record<string, string>;
-  table_photo_ids: string[];
-  answers: QuestionAnswers;
+export interface Round {
+  number: number;
+  dealer_id: string;
+  went_out_player_id: string | null;
+  perfect_cut_player_ids: string[];
+  hands: { player_id: string; scan_id: string }[];
+  score: ScoreBreakdown;
+  game: Game;
 }

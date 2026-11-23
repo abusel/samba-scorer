@@ -56,8 +56,9 @@ uv run ruff check .
 | GET | `/scores/{id}` | the breakdown, recomputed from the scans' current answers |
 | PATCH | `/scores/{id}` | replace `hands` and/or `round` (went out, perfect cut, super-samba round, adjustments) |
 
-Images can be HEIC (iPhone), JPEG, PNG, WebP or GIF; HEIC is converted to JPEG and photos
-are rotated/downscaled before being sent to the model.
+Any image format Pillow can read is accepted (HEIC and multi-picture MPO JPEGs from iPhones,
+JPEG, PNG, WebP, GIF, AVIF, TIFF, ...); anything the model API doesn't take is converted to
+JPEG, and photos are rotated/downscaled before being sent to the model.
 
 Errors are always `{"error": {"code", "message", "details?"}}`. Scan errors:
 
@@ -66,7 +67,7 @@ Errors are always `{"error": {"code", "message", "details?"}}`. Scan errors:
 | 422 | `no_rack_detected` / `no_board_detected` | the photo isn't a rack / a table; `message` says how to retake |
 | 422 | `hand_unreadable` / `board_unreadable` | found it but couldn't read the cards |
 | 422 | `image_rejected` | model declined the image |
-| 400 / 413 | `invalid_image`, `unsupported_image_type`, `image_too_large` | bad upload |
+| 400 / 413 | `invalid_image`, `image_too_large` | bad upload |
 | 402 | `insufficient_credits` | |
 | 404 / 409 | `scan_not_found`, `scan_failed`, `photo_limit_reached`, `photo_upload_conflict` | |
 | 422 | `unknown_question`, `invalid_answer` | bad answers |

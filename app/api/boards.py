@@ -39,7 +39,7 @@ from app.services.board_questions import apply_answers, build_questions
 router = APIRouter(tags=["boards"])
 
 _ERROR_RESPONSES = {
-    400: {"model": ErrorResponse, "description": "invalid_image / unsupported_image_type"},
+    400: {"model": ErrorResponse, "description": "invalid_image"},
     402: {"model": ErrorResponse, "description": "insufficient_credits"},
     404: {"model": ErrorResponse, "description": "scan_not_found"},
     409: {"model": ErrorResponse, "description": "scan_failed / photo_limit_reached / photo_upload_conflict"},

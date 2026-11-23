@@ -28,7 +28,10 @@ _MAX_API_BYTES = 4_500_000
 _MAX_LONG_EDGE = 2576
 _EXIF_ORIENTATION = 0x0112
 # Readable by us but not by the API; always re-encoded as JPEG.
-_CONVERT_FORMATS = {"HEIF"}
+# Re-encoded to JPEG even though they decode fine: HEIF is iPhone's default, MPO is a JPEG
+# with extra embedded frames (iPhones write these, e.g. with depth data). Any other format the
+# API doesn't accept (AVIF, TIFF, BMP, ...) is re-encoded too.
+_CONVERT_FORMATS = {"HEIF", "MPO"}
 
 
 @dataclass(frozen=True)
@@ -68,18 +71,14 @@ def prepare_image(raw: bytes) -> PreparedImage:
         raise AppError(400, "invalid_image", "The uploaded file is not a readable image.") from exc
 
     fmt = img.format or ""
-    if fmt not in _FORMAT_TO_MEDIA_TYPE and fmt not in _CONVERT_FORMATS:
-        raise AppError(
-            400,
-            "unsupported_image_type",
-            f"Unsupported image format {fmt or 'unknown'}; use HEIC, JPEG, PNG, WebP or GIF.",
-        )
+    # Anything Pillow can decode is accepted; formats the API can't take are re-encoded.
+    convert = fmt not in _FORMAT_TO_MEDIA_TYPE or fmt in _CONVERT_FORMATS
 
     # Phone photos often store pixels sideways and rely on the EXIF orientation tag.
     needs_rotation = img.getexif().get(_EXIF_ORIENTATION, 1) != 1
     too_big = len(raw) > _MAX_API_BYTES or max(img.size) > _MAX_LONG_EDGE
 
-    if needs_rotation or too_big or fmt in _CONVERT_FORMATS:
+    if needs_rotation or too_big or convert:
         out = ImageOps.exif_transpose(img).convert("RGB")
         out.thumbnail((_MAX_LONG_EDGE, _MAX_LONG_EDGE), Image.Resampling.LANCZOS)
         buf = io.BytesIO()

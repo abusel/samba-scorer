@@ -258,3 +258,32 @@ async def test_hand_scan_accepts_heic_upload(client, auth_headers, fake_llm):
     r = await client.post(URL, files=upload(heic_bytes(), "IMG_0001.HEIC", "image/heic"), headers=auth_headers)
     assert r.status_code == 201, r.text
     assert fake_llm.calls[0]["messages"][0]["content"][0]["source"]["media_type"] == "image/jpeg"
+
+
+def mpo_bytes() -> bytes:
+    """A multi-picture JPEG like iPhones write: a main photo plus an extra frame."""
+    main, extra = Image.new("RGB", (3000, 2000), (0, 90, 0)), Image.new("RGB", (200, 150), (0, 0, 0))
+    buf = io.BytesIO()
+    main.save(buf, format="MPO", save_all=True, append_images=[extra])
+    return buf.getvalue()
+
+
+def test_prepare_image_converts_mpo_to_plain_jpeg():
+    prepared = prepare_image(mpo_bytes())
+    assert prepared.media_type == "image/jpeg"
+    reopened = Image.open(io.BytesIO(prepared.data))
+    assert reopened.format == "JPEG" and getattr(reopened, "n_frames", 1) == 1
+    assert (prepared.width, prepared.height) == (2576, 1717)  # main frame, long edge capped
+
+
+async def test_hand_scan_accepts_mpo_upload(client, auth_headers, fake_llm):
+    fake_llm.response = fake_response(hand_output(["KC"]))
+    r = await client.post(URL, files=upload(mpo_bytes(), "IMG_0002.JPG", "image/jpeg"), headers=auth_headers)
+    assert r.status_code == 201, r.text
+
+
+def test_prepare_image_converts_other_decodable_formats():
+    buf = io.BytesIO()
+    Image.new("RGB", (300, 200), (0, 90, 0)).save(buf, format="TIFF")
+    prepared = prepare_image(buf.getvalue())
+    assert prepared.media_type == "image/jpeg" and prepared.data[:3] == b"\xff\xd8\xff"

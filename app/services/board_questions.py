@@ -89,6 +89,8 @@ class ResolvedMeld(BaseModel):
     # totals below can be larger than this list.
     cards: list[ResolvedCard]
     cut_off: bool
+    # Cut-off sambas: the full run once its lowest and highest cards are answered.
+    run_ranks: list[Rank] | None = None
     card_count: int | None
     naturals: int | None
     jokers: int | None
@@ -248,6 +250,7 @@ class _Builder(QuestionCollector):
         seen_jokers = sum(c.rank is Rank.JOKER for c in cards)
         seen_twos = sum(c.rank is Rank.TWO for c in cards)
         naturals, jokers, twos = seen_naturals, seen_jokers, seen_twos
+        run_ranks: list[Rank] | None = None
 
         if meld.cut_off and meld.kind in ("canasta", "wild_canasta"):
             # Part of the meld is out of view: ask for its totals, at least what we can see.
@@ -295,8 +298,9 @@ class _Builder(QuestionCollector):
 
             low = end("low", "samba_low", "lowest", low_opts)
             high = end("high", "samba_high", "highest", high_opts)
-            if low is not None and high is not None:
-                naturals, jokers, twos = RUN_ORDER.index(high) - RUN_ORDER.index(low) + 1, 0, 0
+            if low is not None and high is not None and RUN_ORDER.index(low) <= RUN_ORDER.index(high):
+                run_ranks = [Rank(r) for r in RUN_ORDER[RUN_ORDER.index(low) : RUN_ORDER.index(high) + 1]]
+                naturals, jokers, twos = len(run_ranks), 0, 0
             else:
                 naturals = None
 
@@ -308,6 +312,7 @@ class _Builder(QuestionCollector):
             suit=meld.suit,
             cards=cards,
             cut_off=meld.cut_off,
+            run_ranks=run_ranks,
             card_count=naturals + jokers + twos if counts_known else None,  # type: ignore[operator]
             naturals=naturals,
             jokers=jokers,

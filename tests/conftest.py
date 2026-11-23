@@ -39,7 +39,7 @@ async def _schema() -> AsyncIterator[None]:
 @pytest.fixture(autouse=True)
 async def _clean_tables() -> None:
     async with get_engine().begin() as conn:
-        await conn.execute(text("TRUNCATE users, credit_transactions, llm_jobs, scans, scan_photos CASCADE"))
+        await conn.execute(text("TRUNCATE users, credit_transactions, llm_jobs, scans, scan_photos, scores CASCADE"))
 
 
 class FakeAnthropic:

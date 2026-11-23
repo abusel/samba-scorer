@@ -48,6 +48,9 @@ uv run ruff check .
 | GET | `/boards/{id}` | latest board reading |
 | GET | `/boards/{id}/questions` | follow-up questions + the board with everything known so far |
 | POST | `/boards/{id}/answers` | `{answers: {question_id: value \| null}}` → updated questions + board |
+| POST | `/scores` | `{board_scan_id, hands: [{scan_id, team?}], round}` → scored round (no LLM call) |
+| GET | `/scores/{id}` | the breakdown, recomputed from the scans' current answers |
+| PATCH | `/scores/{id}` | replace `hands` and/or `round` (went out, perfect cut, super-samba round, adjustments) |
 
 Images can be HEIC (iPhone), JPEG, PNG, WebP or GIF; HEIC is converted to JPEG and photos
 are rotated/downscaled before being sent to the model.
@@ -135,14 +138,62 @@ answers that stop applying are dropped. `board` is the resolved board: each pile
 red-three count. For hands, `hand` is the card list with answers applied. Adding a photo resets the answers. A photo that can't be used is discarded and the scan keeps its
 previous reading. Photos are stored in Postgres for now.
 
+## Scoring
+
+`POST /scores` ties a board scan to the hand scans of the players still holding cards, plus
+the round inputs: `super_samba_round`, `went_out` (`"A"`/`"B"`), `perfect_cut`, and
+`adjustments` (`[{team, points, note}]`, for anything the photos don't cover, such as an
+unopened Foot). Points aren't stored: every read recomputes them from the scans' current
+readings and answers, so answering a question updates the score.
+
+House rules (allsamba.com, checked against the table's score sheet), per team per round:
+
+| | Points |
+|---|---|
+| Closed clean canasta / dirty canasta | 500 / 300 |
+| Closed 7s canasta / wild canasta / samba | 2,000 each |
+| Closed super samba (super-samba rounds only) | 3,000 |
+| Red 3 laid down | 100 each |
+| Perfect cut | 100 |
+| Going out | 2,000 |
+| Cards on the table (piles and open melds) | + face value |
+| Cards left in racks | − face value; a red 3 is −100, a black 3 is −5 |
+
+Face values: joker 50, 2 and A 20, K–8 10, 7–4 5. An open samba earns no bonus but its
+cards count. In a super-samba round, a team without a closed super samba gets no bonus for
+its sambas. Going out needs 5 clean canastas, 1 dirty, 1 7s, 1 wild and 1 samba (+1 super
+samba in super-samba rounds); a team marked as going out without them gets a `warning`.
+
+Each team comes back with `bonus_points`, `table_points`, `rack_points` (negative),
+`adjustment_points`, `total`, itemized `lines`, and its closed piles. Anything still
+unknown is listed in `missing` and counted as 0; `complete` is true once nothing is.
+The engine is `app/services/scoring.py` (pure functions, no I/O).
+
+## LLM cost
+
+Model and effort are set per call type (`HAND_LLM_MODEL`/`HAND_LLM_EFFORT`,
+`BOARD_LLM_MODEL`/`BOARD_LLM_EFFORT`). Measured on real photos (2026-11-22, list prices):
+
+| Call | Model / effort | Cost | Time | Accuracy on the test photo |
+|---|---|---|---|---|
+| Hand | Haiku 5.5 / medium (default) | ~$0.001 | ~7 s | all 7 cards |
+| Hand | Sonnet 5.5 / medium | ~$0.013 | ~3 s | all 7 cards |
+| Hand | Opus 5.5 / medium | ~$0.036 | ~8 s | all 7 cards |
+| Board | Opus 5.5 / medium (default) | ~$0.095 | ~27 s | teams right, found the scoring piles |
+| Board | Sonnet 5.5 / medium | ~$0.028 | ~7 s | swapped the teams, missed the piles |
+| Board | Haiku 5.5 / medium | ~$0.004 | ~31 s | misread several cards |
+
+A scored round (4 racks + 1 board, one photo each) is about $0.10 with the defaults.
+Based on one photo of each, so worth re-checking on more tables.
+
 ## Layout
 
 ```
 app/
-  api/            routers (auth, credits, hands, boards)
+  api/            routers (auth, credits, hands, boards, scores)
   llm/            client + error mapping, image prep, one module per LLM call
-  services/       credit ledger, LLM job lifecycle, scan flow, follow-up questions
-  models.py       users, credit_transactions, llm_jobs, scans, scan_photos
+  services/       credit ledger, LLM job lifecycle, scan flow, follow-up questions, scoring
+  models.py       users, credit_transactions, llm_jobs, scans, scan_photos, scores
   cards.py        Rank / Suit / Card
 alembic/          migrations
 ```

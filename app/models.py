@@ -165,3 +165,25 @@ class ScanPhoto(Base):
     height: Mapped[int]
     original_bytes: Mapped[int]
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Score(Base):
+    """A scored round: one board scan, the hand scans of the players' racks, and round inputs.
+
+    Points aren't stored; they're computed from the scans' current readings and answers on
+    every read, so answering a question or adding an adjustment updates the score.
+    """
+
+    __tablename__ = "scores"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    board_scan_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("scans.id", ondelete="CASCADE"), index=True)
+    # [{"scan_id": "...", "team": "A"}]
+    hands: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, server_default="[]")
+    # RoundInputs JSON: super_samba_round, went_out, perfect_cut, adjustments
+    inputs: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )

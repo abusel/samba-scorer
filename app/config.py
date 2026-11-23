@@ -19,11 +19,12 @@ class Settings(BaseSettings):
 
     # LLM
     anthropic_api_key: SecretStr | None = None  # falls back to the SDK's own credential resolution
-    # Model and effort per call type. Chosen for cost: a scored hand (four racks plus the
-    # board) has to stay well under ~$0.50. See README "LLM cost".
-    hand_llm_model: str = "claude-sonnet-5-5"
+    # Model and effort per call type, chosen for cost: a scored round (four racks plus the
+    # board) has to stay well under ~$0.50. Measured on real photos (see README "LLM cost"):
+    # Haiku reads racks correctly for ~0.1c; only Opus read the board correctly (~9.5c).
+    hand_llm_model: str = "claude-haiku-5-5"
     hand_llm_effort: Effort = "medium"
-    board_llm_model: str = "claude-sonnet-5-5"
+    board_llm_model: str = "claude-opus-5-5"
     board_llm_effort: Effort = "medium"
     llm_max_tokens: int = 16000
     llm_timeout_seconds: float = 300.0  # multi-photo board reads at high effort can be slow

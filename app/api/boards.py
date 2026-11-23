@@ -3,6 +3,8 @@
 POST /boards                    first photo -> creates the scan, charges once, returns the reading
 POST /boards/{id}/photos        another photo -> re-reads all photos together, returns the merged reading
 GET  /boards/{id}               latest reading
+GET  /boards/{id}/questions     follow-up questions for what photos can't show (no LLM call)
+POST /boards/{id}/answers       answer some of them; returns the updated questions and board
 
 Every photo says which team's seat it was taken from (`taken_from_team`), which is how the
 model tells the teams apart. When a reading is incomplete (cards cut off or covered), status
@@ -28,8 +30,15 @@ from app.llm.client import LlmOptions, get_anthropic_client
 from app.llm.identify_board import BoardReading, PhotoRequest, TeamKey, identify_board
 from app.llm.images import PreparedImage
 from app.models import BoardScan, BoardScanPhoto, BoardScanStatus, LlmJobKind, User
-from app.schemas import BoardScanResponse, PhotoRequestOut, TeamBoardOut
+from app.schemas import (
+    BoardQuestionsResponse,
+    BoardScanResponse,
+    PhotoRequestOut,
+    SubmitAnswersRequest,
+    TeamBoardOut,
+)
 from app.services import jobs
+from app.services.board_questions import apply_answers, build_questions
 
 router = APIRouter(tags=["boards"])
 
@@ -162,6 +171,7 @@ async def add_board_photo(
         raise await jobs.fail_job(session, job, code, reading.notes or message, 422, cleanup=drop_photo)
 
     _apply_reading(scan, reading, photo_count=len(photos), settings=settings)
+    scan.answers = {}  # the new reading may number piles differently
     jobs.succeed_job(job)
     await session.commit()
     return await _response(session, user, scan, photo_count=len(photos), settings=settings)
@@ -176,6 +186,52 @@ async def get_board_scan(
         raise AppError(409, "board_scan_failed", "This scan's first photo couldn't be read; start a new scan.")
     photo_count = len(await _load_photos(session, scan.id))
     return await _response(session, user, scan, photo_count=photo_count, settings=settings)
+
+
+@router.get(
+    "/boards/{scan_id}/questions",
+    response_model=BoardQuestionsResponse,
+    responses={404: _ERROR_RESPONSES[404], 409: _ERROR_RESPONSES[409]},
+)
+async def get_board_questions(scan_id: uuid.UUID, user: CurrentUser, session: SessionDep) -> BoardQuestionsResponse:
+    scan, reading = await _load_readable_scan(session, user, scan_id)
+    return _questions_response(scan, reading)
+
+
+@router.post(
+    "/boards/{scan_id}/answers",
+    response_model=BoardQuestionsResponse,
+    responses={
+        404: _ERROR_RESPONSES[404],
+        409: _ERROR_RESPONSES[409],
+        422: {"model": ErrorResponse, "description": "unknown_question / invalid_answer"},
+    },
+)
+async def submit_board_answers(
+    scan_id: uuid.UUID, body: SubmitAnswersRequest, user: CurrentUser, session: SessionDep
+) -> BoardQuestionsResponse:
+    scan, reading = await _load_readable_scan(session, user, scan_id)
+    scan.answers = apply_answers(reading, scan.team_names, scan.answers, body.answers)
+    await session.commit()
+    return _questions_response(scan, reading)
+
+
+async def _load_readable_scan(session: AsyncSession, user: User, scan_id: uuid.UUID) -> tuple[BoardScan, BoardReading]:
+    scan = await _load_scan(session, user, scan_id)
+    if scan.status == BoardScanStatus.FAILED or scan.result is None:
+        raise AppError(409, "board_scan_failed", "This scan's first photo couldn't be read; start a new scan.")
+    return scan, BoardReading.model_validate(scan.result)
+
+
+def _questions_response(scan: BoardScan, reading: BoardReading) -> BoardQuestionsResponse:
+    qset = build_questions(reading, scan.team_names, scan.answers)
+    return BoardQuestionsResponse(
+        scan_id=scan.id,
+        scan_status=scan.status,  # type: ignore[arg-type]
+        questions=qset.questions,
+        remaining=qset.remaining,
+        board=qset.board,
+    )
 
 
 def _apply_reading(scan: BoardScan, reading: BoardReading, *, photo_count: int, settings: Settings) -> None:

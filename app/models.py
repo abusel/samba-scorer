@@ -126,6 +126,9 @@ class BoardScan(Base):
     team_names: Mapped[dict[str, str]] = mapped_column(JSONB)
     # Latest merged reading across all photos (BoardReading JSON).
     result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # Answers to the follow-up questions, keyed by question id. Reset when a photo is added,
+    # since a new reading can renumber piles.
+    answers: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

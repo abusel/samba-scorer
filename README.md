@@ -42,6 +42,8 @@ uv run ruff check .
 | POST | `/boards` | multipart `image` → starts a board scan, returns melds read so far |
 | POST | `/boards/{id}/photos` | multipart `image` → adds a photo, re-reads all photos together |
 | GET | `/boards/{id}` | latest board reading |
+| GET | `/boards/{id}/questions` | follow-up questions + the board with everything known so far |
+| POST | `/boards/{id}/answers` | `{answers: {question_id: value \| null}}` → updated questions + board |
 
 Errors are always `{"error": {"code", "message", "details?"}}`.
 
@@ -88,8 +90,28 @@ come back in `unassigned` with a location, for the app to ask about.
 4. Stops at `complete`, or at `incomplete` once `BOARD_SCAN_MAX_PHOTOS` is reached; the
    remaining gaps are left for follow-up questions.
 
-A pile's contents (card count, how many wilds, how many red threes) can't be seen in a
-photo; that's for the follow-up questions. A photo that can't be used is discarded and the scan keeps its
+### Follow-up questions (no LLM calls)
+
+A pile's contents can't be seen in a photo, so the scan generates questions from the
+reading plus the house rules, asking only what the top card can't tell us:
+
+| Pile | Known from the photo + rules | Asked |
+|---|---|---|
+| 7s canasta | seven 7s | nothing |
+| clean canasta | 7 naturals of the top card's rank | rank, only if the top card is unreadable |
+| wild canasta | 7 wild cards | jokers (the rest are 2s) |
+| dirty canasta | rank from the top card; 7 cards, naturals > wilds | jokers and 2s (1-3 wilds total) |
+| samba | suit from the top card | run (4-10 … 8-A) or super samba (4-A, 11 cards) |
+| unknown | — | its kind, then that kind's questions |
+| red-three pile | whether the team has one | how many red 3s (0 if no pile was seen) |
+| unassigned cluster | its location | which team, then its piles' questions |
+
+Each question has an `id`, `prompt` (with team names), `input` (`choice` with `options`,
+or `number` with `min`/`max`), an optional `default`, and the current `answer`. Follow-ups
+appear as soon as the answer they depend on arrives (answers can be sent together), and
+answers that stop applying are dropped. `board` is the resolved board: each pile with
+`rank`/`suit`/`run`, `card_count`, `naturals`, `jokers`, `twos` and `resolved`, plus each
+team's red-three count. Adding a photo resets the answers. A photo that can't be used is discarded and the scan keeps its
 previous reading. Photos are stored in Postgres for now.
 
 ## Layout

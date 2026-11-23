@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from app.llm.card_schema import ReadCard
 from app.llm.identify_board import PhotoRequest, TeamCards, TeamKey, UnassignedCards
+from app.services.board_questions import AnswerValue, Question, ResolvedBoard
 
 
 class RegisterRequest(BaseModel):
@@ -100,3 +101,18 @@ class BoardScanResponse(BaseModel):
     photo_requests: list[PhotoRequestOut]
     notes: str | None
     credit_balance: int
+
+
+class BoardQuestionsResponse(BaseModel):
+    scan_id: uuid.UUID
+    scan_status: Literal["complete", "needs_more_photos", "incomplete"]
+    # Every question for this board, answered or not; `answer` holds the current answer.
+    questions: list[Question]
+    remaining: int
+    # The board with everything known so far filled in; scoring reads this.
+    board: ResolvedBoard
+
+
+class SubmitAnswersRequest(BaseModel):
+    # question id -> answer; null clears an answer.
+    answers: dict[str, AnswerValue | None] = Field(min_length=1)

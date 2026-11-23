@@ -7,7 +7,7 @@ Per team, for the round:
       clean canasta 500, dirty canasta 300, 7s canasta 2,000, wild canasta 2,000,
       samba 2,000, super samba 3,000 (super-samba rounds only)
   + 100 per red 3 laid down
-  + 100 for a perfect cut
+  + 100 for each player who cut exactly 30 (a perfect cut)
   + 2,000 for going out
   + face value of every card on the table (scoring piles and open melds)
   - face value of every card left in the team's racks; a red 3 left in a rack is -100,
@@ -71,10 +71,17 @@ class Adjustment(BaseModel):
     note: str = Field(min_length=1, max_length=200)
 
 
+class PerfectCut(BaseModel):
+    """A player who cut exactly 30 cards; earns their team 100. Several can in one round."""
+
+    team: TeamKey
+    player: str | None = Field(default=None, max_length=40)
+
+
 class RoundInputs(BaseModel):
     super_samba_round: bool = False
     went_out: TeamKey | None = None
-    perfect_cut: TeamKey | None = None
+    perfect_cuts: list[PerfectCut] = Field(default=[], max_length=4)
     adjustments: list[Adjustment] = []
 
 
@@ -198,8 +205,9 @@ def _score_team(
         missing.append(f"{name}: how many red 3s")
     elif red_threes:
         lines.append(LineItem(kind="red_threes", label=f"{red_threes} red 3s", points=red_threes * RED_THREE_BONUS))
-    if inputs.perfect_cut == key:
-        lines.append(LineItem(kind="perfect_cut", label="Perfect cut", points=PERFECT_CUT_BONUS))
+    for cut in (c for c in inputs.perfect_cuts if c.team == key):
+        label = f"Perfect cut ({cut.player})" if cut.player else "Perfect cut"
+        lines.append(LineItem(kind="perfect_cut", label=label, points=PERFECT_CUT_BONUS))
     if inputs.went_out == key:
         lines.append(LineItem(kind="going_out", label="Went out", points=GOING_OUT_BONUS))
 

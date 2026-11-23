@@ -75,14 +75,14 @@ _RESPONSES = {
 @router.post("/scores", response_model=ScoreResponse, status_code=status.HTTP_201_CREATED, responses=_RESPONSES)
 async def create_score(body: CreateScoreRequest, user: CurrentUser, session: SessionDep) -> ScoreResponse:
     board = await scans.load_scan(session, user.id, body.board_scan_id, ScanKind.BOARD)
-    hands = await _resolve_hand_refs(session, user.id, body.hands)
+    hands = await resolve_hand_refs(session, user.id, body.hands)
     score = Score(
         user_id=user.id,
         board_scan_id=board.id,
         hands=[{"scan_id": str(s.id), "team": team} for s, team in hands],
         inputs=body.round.model_dump(mode="json"),
     )
-    response = _compute(score, board, hands)  # validates the scans are readable before saving
+    response = compute_score(score, board, hands)  # validates the scans are readable before saving
     session.add(score)
     await session.commit()
     response.score_id = score.id
@@ -92,7 +92,8 @@ async def create_score(body: CreateScoreRequest, user: CurrentUser, session: Ses
 @router.get("/scores/{score_id}", response_model=ScoreResponse, responses=_RESPONSES)
 async def get_score(score_id: uuid.UUID, user: CurrentUser, session: SessionDep) -> ScoreResponse:
     score = await _load_score(session, user.id, score_id)
-    return await _compute_saved(session, user.id, score)
+    board, hands = await load_score_scans(session, user.id, score)
+    return compute_score(score, board, hands)
 
 
 @router.patch("/scores/{score_id}", response_model=ScoreResponse, responses=_RESPONSES)
@@ -101,11 +102,12 @@ async def update_score(
 ) -> ScoreResponse:
     score = await _load_score(session, user.id, score_id)
     if body.hands is not None:
-        hands = await _resolve_hand_refs(session, user.id, body.hands)
+        hands = await resolve_hand_refs(session, user.id, body.hands)
         score.hands = [{"scan_id": str(s.id), "team": team} for s, team in hands]
     if body.round is not None:
         score.inputs = body.round.model_dump(mode="json")
-    response = await _compute_saved(session, user.id, score)
+    board, hands = await load_score_scans(session, user.id, score)
+    response = compute_score(score, board, hands)
     await session.commit()
     return response
 
@@ -117,7 +119,7 @@ async def _load_score(session: AsyncSession, user_id: uuid.UUID, score_id: uuid.
     return score
 
 
-async def _resolve_hand_refs(session: AsyncSession, user_id: uuid.UUID, refs: list[HandRef]) -> list[tuple[Scan, str]]:
+async def resolve_hand_refs(session: AsyncSession, user_id: uuid.UUID, refs: list[HandRef]) -> list[tuple[Scan, str]]:
     seen: set[uuid.UUID] = set()
     out = []
     for ref in refs:
@@ -137,17 +139,31 @@ async def _resolve_hand_refs(session: AsyncSession, user_id: uuid.UUID, refs: li
     return out
 
 
-async def _compute_saved(session: AsyncSession, user_id: uuid.UUID, score: Score) -> ScoreResponse:
+async def load_score_scans(
+    session: AsyncSession, user_id: uuid.UUID, score: Score
+) -> tuple[Scan, list[tuple[Scan, str]]]:
     board = await scans.load_scan(session, user_id, score.board_scan_id, ScanKind.BOARD)
     hands = []
     for h in score.hands:
         scan = await scans.load_scan(session, user_id, uuid.UUID(h["scan_id"]), ScanKind.HAND)
         hands.append((scan, h["team"]))
-    return _compute(score, board, hands)
+    return board, hands
 
 
-def _compute(score: Score, board_scan: Scan, hands: list[tuple[Scan, str]]) -> ScoreResponse:
-    names = board_scan.team_names or {"A": "Team A", "B": "Team B"}
+def compute_score(
+    score: Score,
+    board_scan: Scan,
+    hands: list[tuple[Scan, str]],
+    *,
+    team_names: dict[str, str] | None = None,
+    player_names: dict[uuid.UUID, str] | None = None,
+) -> ScoreResponse:
+    """Score a round from the scans' current readings and answers.
+
+    `team_names` / `player_names` (by hand scan id) override the names stored on the scans,
+    e.g. a game's own team and player names.
+    """
+    names = team_names or board_scan.team_names or {"A": "Team A", "B": "Team B"}
     reading = BoardReading.model_validate(scans.require_reading(board_scan))
     board = build_questions(reading, names, board_scan.answers).board
 
@@ -155,7 +171,7 @@ def _compute(score: Score, board_scan: Scan, hands: list[tuple[Scan, str]]) -> S
     hands_out = []
     for i, (scan, team) in enumerate(hands, start=1):
         hand_reading = HandReading.model_validate(scans.require_reading(scan))
-        player = scan.context.get("player_name")
+        player = (player_names or {}).get(scan.id) or scan.context.get("player_name")
         scored_hands.append(
             ScoredHand(
                 team=team,  # type: ignore[arg-type]

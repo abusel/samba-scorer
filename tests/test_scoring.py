@@ -5,7 +5,7 @@ import pytest
 from app.cards import Rank
 from app.services.board_questions import ResolvedBoard, ResolvedMeld, ResolvedPile, ResolvedTeam
 from app.services.hand_questions import ResolvedCard, ResolvedHand
-from app.services.scoring import Adjustment, RoundInputs, ScoredHand, card_value, score_round
+from app.services.scoring import Adjustment, PerfectCut, RoundInputs, ScoredHand, card_value, score_round
 from tests.conftest import fake_response, png_bytes
 from tests.test_identify_board import merged_reading, start_scan
 from tests.test_identify_hand import hand_output
@@ -76,7 +76,9 @@ def test_full_round():
         hand("B", "Lee", ["AS", "2D"]),  # -(20 + 20)
     ]
     inputs = RoundInputs(
-        went_out="A", perfect_cut="A", adjustments=[Adjustment(team="A", points=50, note="Foot left unopened")]
+        went_out="A",
+        perfect_cuts=[PerfectCut(team="A", player="Sam")],
+        adjustments=[Adjustment(team="A", points=50, note="Foot left unopened")],
     )
     result = score_round(board(us, them), hands, inputs)
 
@@ -91,6 +93,7 @@ def test_full_round():
     assert result.warnings == ["Us is marked as going out but hasn't closed 4 more clean canastas."]
     labels = [line.label for line in a.lines]
     assert "Closed clean canasta (Qs)" in labels and "Went out" in labels and "Foot left unopened" in labels
+    assert "Perfect cut (Sam)" in labels
 
 
 def test_can_go_out_with_the_required_piles():
@@ -263,3 +266,9 @@ async def test_scores_are_private(client, auth_headers, fake_llm):
     assert (await client.get(f"/api/v1/scores/{score_id}", headers=other)).status_code == 404
     r = await client.post("/api/v1/scores", json={"board_scan_id": board_id}, headers=other)
     assert r.status_code == 404
+
+
+def test_several_perfect_cuts_in_one_round():
+    cuts = [PerfectCut(team="A", player="Sam"), PerfectCut(team="A", player="Kim"), PerfectCut(team="B")]
+    result = score_round(board(team("A", "Us"), team("B", "Them")), [], RoundInputs(perfect_cuts=cuts))
+    assert [t.bonus_points for t in result.teams] == [200, 100]

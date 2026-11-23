@@ -167,6 +167,27 @@ class ScanPhoto(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class Game(Base):
+    """A game: two teams of two, a first dealer, and how the game ends.
+
+    Its rounds are `Score` rows with this game_id; totals are computed from them on read.
+    """
+
+    __tablename__ = "games"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    # [{"key": "A", "name": ..., "starting_score": 0, "players": [{"id": ..., "name": ...}, ...]}, {"key": "B", ...}]
+    teams: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    first_dealer_id: Mapped[str] = mapped_column(String(36))
+    # {"type": "rounds", "rounds": 4} or {"type": "target", "target": 10000}
+    end_rule: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
 class Score(Base):
     """A scored round: one board scan, the hand scans of the players' racks, and round inputs.
 
@@ -175,13 +196,19 @@ class Score(Base):
     """
 
     __tablename__ = "scores"
+    __table_args__ = (UniqueConstraint("game_id", "round_number", name="scores_game_round"),)
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     board_scan_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("scans.id", ondelete="CASCADE"), index=True)
-    # [{"scan_id": "...", "team": "A"}]
+    # Set when this score is a round of a game.
+    game_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("games.id", ondelete="CASCADE"), index=True)
+    round_number: Mapped[int | None]
+    # Game rounds: who went out and who cut a perfect 30, by player id.
+    round_meta: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
+    # [{"scan_id": "...", "team": "A", "player_id": "..."}]
     hands: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, server_default="[]")
-    # RoundInputs JSON: super_samba_round, went_out, perfect_cut, adjustments
+    # RoundInputs JSON: super_samba_round, went_out, perfect_cuts, adjustments
     inputs: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(

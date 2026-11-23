@@ -154,6 +154,8 @@ export interface BoardScan {
   teams: [BoardTeam, BoardTeam];
   unassigned: (TeamCards & { location: string })[];
   photo_requests: PhotoRequest[];
+  /** Scoring areas that don't follow the table's layout, e.g. a black-topped clean pile. */
+  layout_issues: string[];
   questions_remaining: number;
   notes: string | null;
   credit_balance: number;

@@ -16,7 +16,9 @@ from tests.conftest import fake_response, png_bytes
 URL = "/api/v1/hands"
 
 
-def hand_output(cards, *, unsure=(), complete=True, photo_requests=(), questions=(), notes=None, outcome="identified"):
+def hand_output(
+    cards, *, unsure=(), complete=True, photo_requests=(), questions=(), notes=None, outcome="identified", tops=("up",)
+):
     return IdentifyHandLlmOutput(
         outcome=outcome,
         cards=list(cards),
@@ -24,6 +26,7 @@ def hand_output(cards, *, unsure=(), complete=True, photo_requests=(), questions
         complete=complete,
         photo_requests=list(photo_requests),
         questions=list(questions),
+        card_tops_point=list(tops),
         notes=notes,
     )
 
@@ -287,3 +290,30 @@ def test_prepare_image_converts_other_decodable_formats():
     Image.new("RGB", (300, 200), (0, 90, 0)).save(buf, format="TIFF")
     prepared = prepare_image(buf.getvalue())
     assert prepared.media_type == "image/jpeg" and prepared.data[:3] == b"\xff\xd8\xff"
+
+
+async def test_sideways_photo_is_rotated_upright_and_read_again(fake_llm):
+    from app.llm.client import LlmOptions
+    from app.llm.identify_hand import identify_hand
+
+    sideways = hand_output(["JH", "5H", "6S"], unsure=[1], tops=["left"])  # misread rotated 9 as 6
+    upright = hand_output(["JH", "9S"], tops=["up"])
+    fake_llm.responses = [fake_response(sideways), fake_response(upright)]
+    img = prepare_image(png_bytes((400, 300)))  # landscape
+
+    result = await identify_hand(fake_llm, [img], LlmOptions("claude-haiku-5-5", "medium", 1000))
+
+    assert [c.rank for c in result.parsed.cards] == ["J", "9"]
+    assert (result.input_tokens, result.output_tokens) == (3000, 400)  # both calls counted
+    second = fake_llm.calls[1]["messages"][0]["content"][0]["source"]
+    turned = Image.open(io.BytesIO(__import__("base64").b64decode(second["data"])))
+    assert turned.size == (300, 400)  # cards' tops pointed left: turned a quarter clockwise
+
+
+async def test_upright_photo_is_read_once(fake_llm):
+    from app.llm.client import LlmOptions
+    from app.llm.identify_hand import identify_hand
+
+    fake_llm.response = fake_response(hand_output(["KS"]))
+    await identify_hand(fake_llm, [prepare_image(png_bytes())], LlmOptions("claude-haiku-5-5", "medium", 1000))
+    assert len(fake_llm.calls) == 1

@@ -46,6 +46,7 @@ def output(
     questions=(),
     outcome="identified",
     notes=None,
+    layout_issues=(),
 ) -> IdentifyBoardLlmOutput:
     return IdentifyBoardLlmOutput(
         outcome=outcome,
@@ -56,6 +57,7 @@ def output(
         complete=complete,
         photo_requests=list(requests),
         questions=list(questions),
+        layout_issues=list(layout_issues),
         notes=notes,
     )
 
@@ -334,3 +336,31 @@ def test_red_three_pile_alone_counts_as_unassigned_content():
     out.unassigned_clusters = [LlmCluster(id="U0", location="Near the discard holder")]
     out.red_three_piles.append(red_threes("U0"))
     assert len(normalize(out, photo_count=2).unassigned) == 1
+
+
+def test_pile_conventions_fill_in_obvious_categories():
+    out = output(piles=[pile("unknown", "JOKER"), pile("unknown", "7D"), pile("unknown", "AD")])
+    piles = normalize(out, photo_count=1).team_a.scoring_piles
+    assert [p.category for p in piles] == ["wild", "sevens", "unknown"]
+
+
+def test_pile_conventions_flag_layout_problems():
+    out = output(
+        piles=[pile("clean", "QS"), pile("dirty", "5H"), pile("clean", "JOKER", owner="B"), pile("clean", "4H")],
+        layout_issues=["The dirty group sits left of the clean group."],
+    )
+    issues = normalize(out, photo_count=1).layout_issues
+    assert issues == [
+        "The dirty group sits left of the clean group.",
+        "{team:A}'s clean canasta pile has the black Q♠ on top; clean canastas should have a red card on top.",
+        "{team:A}'s dirty canasta pile has the red 5♥ on top; dirty canastas should have a black card on top.",
+        "{team:B}'s clean pile has the joker on top; wild cards on top belong in the 2,000s.",
+    ]
+
+
+async def test_layout_issues_reach_the_player_with_team_names(client, auth_headers, fake_llm):
+    fake_llm.response = fake_response(output(piles=[pile("clean", "QS")]))
+    body = (await start_scan(client, auth_headers, team_a_name="Us", team_b_name="Them")).json()
+    assert body["layout_issues"] == [
+        "Us's clean canasta pile has the black Q♠ on top; clean canastas should have a red card on top."
+    ]

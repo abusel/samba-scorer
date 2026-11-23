@@ -24,7 +24,7 @@ from app.config import Settings, get_settings
 from app.deps import CurrentUser, SessionDep
 from app.errors import ErrorResponse
 from app.llm.client import LlmOptions, get_anthropic_client
-from app.llm.identify_board import BoardReading, PhotoRequest, TeamKey, identify_board
+from app.llm.identify_board import TEAM_TOKEN, BoardReading, PhotoRequest, TeamKey, identify_board
 from app.models import LlmJobKind, Scan, ScanKind
 from app.schemas import (
     BoardQuestionsResponse,
@@ -176,10 +176,17 @@ def _response(scan: Scan, *, photo_count: int, settings: Settings, balance: int)
         ],
         unassigned=reading.unassigned,
         photo_requests=[_photo_request_out(r, names) for r in reading.photo_requests],
+        layout_issues=[_with_team_names(i, names) for i in reading.layout_issues],
         questions_remaining=build_questions(reading, names, scan.answers).remaining,
         notes=reading.notes,
         credit_balance=balance,
     )
+
+
+def _with_team_names(text: str, names: dict[str, str]) -> str:
+    for key, name in names.items():
+        text = text.replace(TEAM_TOKEN % key, name)
+    return text
 
 
 _ZONE_TEXT = {

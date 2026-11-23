@@ -7,6 +7,7 @@ Besides the cards, the model can resolve doubt two ways:
   here?"), answered later without another model call.
 """
 
+import asyncio
 from dataclasses import replace
 from typing import Literal
 
@@ -22,7 +23,7 @@ from app.llm.card_schema import (
     to_card_question,
 )
 from app.llm.client import LlmOptions, StructuredResult, parse_structured
-from app.llm.images import PreparedImage
+from app.llm.images import PreparedImage, rotate_upright
 
 SYSTEM_PROMPT = """\
 You read playing cards from photos for a scorekeeping app for the card game Samba.
@@ -41,10 +42,21 @@ so scan the whole rack systematically, left to right, row by row if there is mor
 suit color and shape, not just the rank.
 - You may get several photos of the same rack (for example a close-up of one end). \
 Merge them into one list, counting each physical card once.
+- Photos are often taken at an angle, sideways or upside down. Read each card's index in \
+whatever orientation it appears; a rotated photo is not a reason to ask for another.
+- card_tops_point: for each photo, which way the tops of the cards standing in the rack \
+point in the image (a card's top edge points away from the slot it stands in). "up" if \
+the photo is upright. If it isn't, the photo will be turned upright and shown to you \
+again, so don't worry about reading rotated indexes perfectly.
 
 What to report:
-- Only cards on the rack, facing the camera. Ignore cards on the table, melds, the \
-discard pile, the draw pile, and face-down cards.
+- Only cards standing in the rack, facing the camera. Ignore cards lying on the table \
+(melds, scoring piles), the discard pile and its holder, the draw pile, and face-down \
+cards.
+- Report only cards you can actually see: at least a corner index, or enough of the \
+face to identify it. Never add a card you can't see, for example one you suspect is \
+hidden behind another. Count the cards you report against the cards you can see before \
+answering.
 - outcome "identified": a rack with readable cards is present. List every card, left \
 to right, as card codes. If a card is partly hidden, blurry or ambiguous, give your best \
 reading, put its index in unsure_cards, and ask about it (below) rather than leaving it out.
@@ -55,10 +67,11 @@ example they show the table, a person, or something unrelated). Return an empty 
 cropped or obstructed to read most of the cards. Return an empty card list.
 
 Resolving doubt. You have two tools; use whichever the player can act on most easily:
-- photo_requests: ask for another photo when a new photo would show what you can't see: \
-part of the rack is outside the frame, a region is blurred or glared, or cards are \
-hidden behind others in a way a different angle or a close-up would reveal. Each \
-request is one short instruction for the player saying what's unclear and how to take \
+- photo_requests: ask for another photo only when a new photo would show something you \
+can't read now: part of the rack is outside the frame, a region is blurred or glared, or \
+a card's index is completely hidden behind others. Overlapping is normal in a rack: if \
+you can read each card's corner index, don't ask for another photo. Each request is one \
+short instruction for the player saying what's unclear and how to take \
 the next photo (for example: "The right end of the rack is cut off. Take a closer \
 photo of the right half of the rack.").
 - questions: ask the player about one specific card they can check by looking at their \
@@ -73,6 +86,7 @@ cards list. Every unsure card should have a question or be covered by a photo re
 """.replace("{codes}", CARD_CODES_HELP)
 
 Outcome = Literal["identified", "no_rack", "unreadable"]
+Orientation = Literal["up", "right", "down", "left"]
 
 
 class IdentifyHandLlmOutput(BaseModel):
@@ -84,6 +98,9 @@ class IdentifyHandLlmOutput(BaseModel):
     complete: bool
     photo_requests: list[str] = Field(description="One instruction per gap: what's unclear and how to retake.")
     questions: list[LlmCardQuestionFields]
+    card_tops_point: list[Orientation] = Field(
+        description="For each photo, in order: which way the tops of the cards standing in the rack point."
+    )
     notes: str | None
 
 
@@ -116,14 +133,33 @@ def build_content(photos: list[PreparedImage]) -> list[dict]:
 async def identify_hand(
     client: anthropic.AsyncAnthropic, photos: list[PreparedImage], opts: LlmOptions
 ) -> StructuredResult[HandReading]:
-    raw = await parse_structured(
+    raw = await _read(client, photos, opts)
+    # Sideways or upside-down photos get misread (a rotated 9 looks like a 6), so if any
+    # photo isn't upright, turn it upright and read once more.
+    turns = raw.parsed.card_tops_point
+    if any(t != "up" for t in turns[: len(photos)]):
+        upright = [
+            await asyncio.to_thread(rotate_upright, p, turns[i]) if i < len(turns) else p for i, p in enumerate(photos)
+        ]
+        second = await _read(client, upright, opts)
+        raw = replace(
+            second,
+            input_tokens=raw.input_tokens + second.input_tokens,
+            output_tokens=raw.output_tokens + second.output_tokens,
+        )
+    return replace(raw, parsed=normalize(raw.parsed))  # type: ignore[arg-type]
+
+
+async def _read(
+    client: anthropic.AsyncAnthropic, photos: list[PreparedImage], opts: LlmOptions
+) -> StructuredResult[IdentifyHandLlmOutput]:
+    return await parse_structured(
         client,
         opts,
         system=SYSTEM_PROMPT,
         content=build_content(photos),
         output_format=IdentifyHandLlmOutput,
     )
-    return replace(raw, parsed=normalize(raw.parsed))  # type: ignore[arg-type]
 
 
 def _empty(outcome: Outcome, notes: str | None) -> HandReading:

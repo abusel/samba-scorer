@@ -95,3 +95,26 @@ def prepare_image(raw: bytes) -> PreparedImage:
         height=size[1],
         original_bytes=len(raw),
     )
+
+
+# PIL's rotate() turns counter-clockwise: degrees that bring card tops pointing this way up.
+_UPRIGHT_TURN = {"right": 90, "down": 180, "left": 270}
+
+
+def rotate_upright(img: PreparedImage, card_tops_point: str) -> PreparedImage:
+    """Rotate a photo so the cards in it stand upright. Models misread rotated indexes
+    (a sideways 9 becomes a 6), but read the same photo turned upright reliably."""
+    turn = _UPRIGHT_TURN.get(card_tops_point)
+    if not turn:
+        return img
+    rotated = Image.open(io.BytesIO(img.data)).convert("RGB").rotate(turn, expand=True)
+    buf = io.BytesIO()
+    rotated.save(buf, format="JPEG", quality=90)
+    return PreparedImage(
+        media_type="image/jpeg",
+        data=buf.getvalue(),
+        sha256=img.sha256,  # still the same uploaded photo
+        width=rotated.width,
+        height=rotated.height,
+        original_bytes=img.original_bytes,
+    )

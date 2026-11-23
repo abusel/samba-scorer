@@ -49,6 +49,8 @@ class FakeAnthropic:
 
     def __init__(self) -> None:
         self.response: Any = None
+        # If set, calls answer with these in order (then fall back to `response`).
+        self.responses: list[Any] = []
         self.error: Exception | None = None
         self.calls: list[dict[str, Any]] = []
         self.beta = SimpleNamespace(messages=SimpleNamespace(parse=self._parse))
@@ -57,7 +59,7 @@ class FakeAnthropic:
         self.calls.append(kwargs)
         if self.error:
             raise self.error
-        return self.response
+        return self.responses.pop(0) if self.responses else self.response
 
 
 def fake_response(parsed: Any, *, stop_reason: str = "end_turn", model: str = "claude-opus-5-5") -> Any:

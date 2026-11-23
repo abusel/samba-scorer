@@ -132,6 +132,8 @@ class BoardScanResponse(BaseModel):
     unassigned: list[UnassignedCards]
     # When status isn't "complete": what's missing and where to take the next photo.
     photo_requests: list[PhotoRequestOut]
+    # Scoring areas that don't follow the table's layout (e.g. a black-topped clean pile).
+    layout_issues: list[str]
     questions_remaining: int
     notes: str | None
     credit_balance: int

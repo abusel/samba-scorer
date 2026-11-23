@@ -139,6 +139,11 @@ export default function TablePhotos() {
                   )}
                 </ul>
 
+                {result.layout_issues.map((issue) => (
+                  <Note key={issue} icon={<Alert />}>
+                    <span className="font-semibold">Check this scoring pile.</span> {issue}
+                  </Note>
+                ))}
                 {result.photo_requests.map((r, i) => (
                   <RequestCard
                     key={i}

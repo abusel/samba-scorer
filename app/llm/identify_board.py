@@ -16,7 +16,7 @@ from typing import Literal
 import anthropic
 from pydantic import BaseModel, Field
 
-from app.cards import Rank, Suit, parse_card_code
+from app.cards import Card, Rank, Suit, card_label, parse_card_code
 from app.llm.card_schema import (
     CARD_CODES_HELP,
     CardQuestion,
@@ -51,17 +51,36 @@ in their own squared pile, with a red three on top, separate from the scoring pi
 red-three pile can hold any number of cards; it is never one of the 7-card scoring piles.
 
 How each team lays out its cards:
-- Open melds area: melds still being built, spread out so each card's corner index \
-shows. Canastas are on one side (each canasta is a column or fanned line of matching \
-ranks); sambas are on the other side (suited runs).
-- Scoring area: completed melds squared into piles, so only each pile's top card is \
-visible. The piles are organized into groups:
-  - 1000-point piles: completed sambas ("samba"), canastas of seven 7s ("sevens"), and \
-canastas of seven wild cards ("wild").
-  - 500-point piles: clean canastas, seven natural cards of one rank ("clean").
-  - Dirty piles: canastas containing one or more wild cards ("dirty").
-  Classify each pile from the group it sits in and its top card. Use "unknown" if you \
-can't tell.
+- Open melds area, in the middle of the table: melds still being built, spread out so \
+each card's corner index shows. Canastas are on one side (each canasta is a column or \
+fanned line of matching ranks); sambas are on the other side (suited runs).
+- Scoring area, near the edge in front of one of the team's players: completed melds, \
+each squared into a pile of stacked cards. It is always laid out as three groups side by \
+side, in this order from left to right as seen from that team's own seat:
+  1. The 2,000-point group: completed sambas ("samba"), canastas of seven 7s ("sevens") \
+and canastas of seven wild cards ("wild").
+  2. The 500-point group: clean canastas ("clean").
+  3. The dirty group: canastas containing wild cards ("dirty").
+  Within a group the piles are laid in a column, each pile overlapping the one before it \
+so that only its top edge and corner index show. A column of piles can look like a run \
+or a line of loose cards, but it is not an open meld: whenever you see two or three \
+columns of overlapping piles next to each other (or a single pile beside them), that is \
+a team's scoring area. The piles look thicker than single cards.
+- How to classify a scoring pile, by its top card first and its group second:
+  - A joker or a 2 on top: "wild". A 7 on top: "sevens". Both always sit in the \
+2,000-point group.
+  - Any other card in the 2,000-point group: "samba".
+  - Clean canastas are topped with a red card, dirty canastas with a black card \
+(the table's convention), so a red-topped canasta pile is "clean" and a black-topped one \
+is "dirty".
+  - Use "unknown" only if you truly can't tell.
+- The team's red-three pile (a squared pile with a red 3 on top) sits with its scoring \
+area, usually at the top of a column. It is not a scoring pile.
+- If what you see doesn't fit this layout (for example a black-topped pile in the clean \
+group, a joker pile outside the 2,000-point group, or the groups out of order), still \
+classify each pile as above and add one short note per problem to layout_issues, \
+describing the pile by its position and top card. Leave layout_issues empty when the \
+layout looks right.
 
 Which team is which:
 - Each photo says which team's seat it was taken from. In that photo, that team's \
@@ -84,6 +103,8 @@ even if it appears in several photos, using the clearest view.
 
 Reading cards:
 - {codes}
+- Cards on the table face every direction. When an index could be read two ways (a 6 \
+or a 9 seen upside down), count the pips in the middle of the card to decide.
 - For each open meld give its owner, its kind, and every visible card. List samba cards \
 in sequence order. If a card is partly hidden or ambiguous, give your best reading and \
 put its index in unsure_cards rather than leaving it out.
@@ -104,13 +125,22 @@ cards you can read clearly, and prefer a photo request when a new photo would sh
 
 Completeness and photo requests:
 - complete=true only if every open meld, scoring pile and red-three pile of both teams \
-is fully visible and readable across the photos. A team simply having no red-three pile \
-is fine; don't request a photo just to look for one.
-- Otherwise complete=false, and photo_requests lists each gap: whose cards (team, or \
-null if unknown), which zone, which team's side of the table the next photo should be \
-taken from to see it best (or null if anywhere works), and a short reason describing \
-what is missing by its position (for example: "The piles along the bottom edge of photo \
-1 are cut off."). Don't write team names in the reason.
+is visible and readable across the photos. A team simply having no red-three pile is \
+fine; don't request a photo just to look for one.
+- Request another photo only for:
+  - cards that run outside the frame or are covered (by a hand, an object or the \
+photo's edge) in every photo so far; or
+  - a scoring area whose piles you can't classify: ask for a closer photo of that \
+team's scoring area, taken from that team's side.
+- Overlapping cards are normal: melds are fanned and scoring piles overlap by design. \
+Don't request a photo because cards overlap if you can read their corner indexes; use a \
+question about a specific card instead when one is ambiguous.
+- For each gap, photo_requests says whose cards (team, or null if unknown), which zone, \
+which team's side of the table the next photo should be taken from to see it best (or \
+null if anywhere works), and a short reason describing what is missing by its position \
+(for example: "The scoring piles along the bottom-right edge of photo 1 are cut off."). \
+Don't write team names in the reason. Ask for as few photos as possible: one request \
+per area that is actually cut off.
 - Cards touching the edge of the frame are a strong sign more of the table is out of view.
 
 Outcome:
@@ -188,6 +218,7 @@ class IdentifyBoardLlmOutput(BaseModel):
     complete: bool
     photo_requests: list[LlmPhotoRequest]
     questions: list[LlmMeldCardQuestion]
+    layout_issues: list[str] = Field(description="Short notes where a scoring area doesn't fit the expected layout.")
     notes: str | None
 
 
@@ -257,6 +288,8 @@ class BoardReading(BaseModel):
     complete: bool
     photo_requests: list[PhotoRequest]
     questions: list[MeldCardQuestion] = []
+    # Scoring areas that don't follow the table's layout convention (shown to the player).
+    layout_issues: list[str] = []
     notes: str | None
 
     def owner_cards(self, owner: str) -> TeamCards | None:
@@ -364,11 +397,16 @@ def normalize(out: IdentifyBoardLlmOutput, *, photo_count: int) -> BoardReading:
                 photos=_photos(m.photos, photo_count),
             )
         )
+    layout_issues = [i.strip() for i in out.layout_issues if i.strip()]
     for p in out.piles:
         top = parse_card_code(p.top_card, allow_unknown_suit=True) if p.top_card else None
-        group(owner_of(p.owner)).scoring_piles.append(
+        owner = owner_of(p.owner)
+        category, issue = _check_pile(p.category, top, owner)
+        if issue and issue not in layout_issues:
+            layout_issues.append(issue)
+        group(owner).scoring_piles.append(
             Pile(
-                category=p.category,
+                category=category,
                 top_card=ReadCard(rank=top.rank, suit=top.suit, confidence="high") if top else None,
                 cut_off=p.cut_off,
                 photos=_photos(p.photos, photo_count),
@@ -418,8 +456,44 @@ def normalize(out: IdentifyBoardLlmOutput, *, photo_count: int) -> BoardReading:
         complete=complete,
         photo_requests=requests if not complete else [],
         questions=questions,
+        layout_issues=layout_issues,
         notes=out.notes,
     )
+
+
+TEAM_TOKEN = "{team:%s}"  # replaced with the team's name when shown to the player
+
+
+def _check_pile(category: PileCategory, top: Card | None, owner: str) -> tuple[PileCategory, str | None]:
+    """Apply the table's pile conventions: fill in what the top card makes certain, and
+    flag piles that contradict the layout (clean = red top, dirty = black top, jokers and
+    7s only in the 2,000-point group)."""
+    if top is None:
+        return category, None
+    wild_top = top.rank in (Rank.JOKER, Rank.TWO)
+    if category == "unknown":
+        if wild_top:
+            return "wild", None
+        if top.rank is Rank.SEVEN:
+            return "sevens", None
+        return category, None
+
+    whose = f"{TEAM_TOKEN % owner}'s" if owner in ("A", "B") else "A"
+    card = card_label(top)
+    if wild_top and category != "wild":
+        return category, f"{whose} {category} pile has the {card} on top; wild cards on top belong in the 2,000s."
+    red = top.suit in (Suit.HEARTS, Suit.DIAMONDS) if top.suit else None
+    if category == "clean" and red is False:
+        return (
+            category,
+            f"{whose} clean canasta pile has the black {card} on top; clean canastas should have a red card on top.",
+        )
+    if category == "dirty" and red is True:
+        return (
+            category,
+            f"{whose} dirty canasta pile has the red {card} on top; dirty canastas should have a black card on top.",
+        )
+    return category, None
 
 
 def _owner_key(raw: str) -> str:

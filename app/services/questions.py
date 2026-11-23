@@ -14,7 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel, StrictInt, StrictStr
 
-from app.cards import Card, Rank, Suit
+from app.cards import Card, card_code, card_label, parse_card_code
 from app.errors import AppError
 
 AnswerValue = StrictInt | StrictStr
@@ -66,35 +66,6 @@ class Question(BaseModel):
 
 
 # ---- Cards as answer values ----
-
-SUIT_SYMBOL = {Suit.HEARTS: "♥", Suit.DIAMONDS: "♦", Suit.CLUBS: "♣", Suit.SPADES: "♠"}
-_SUIT_CODE = {Suit.HEARTS: "H", Suit.DIAMONDS: "D", Suit.CLUBS: "C", Suit.SPADES: "S"}
-_CODE_SUIT = {v: k for k, v in _SUIT_CODE.items()}
-
-
-def card_label(card: Card) -> str:
-    if card.rank is Rank.JOKER:
-        return "joker"
-    return f"{card.rank.value}{SUIT_SYMBOL[card.suit] if card.suit else ''}"
-
-
-def card_code(card: Card) -> str:
-    if card.rank is Rank.JOKER:
-        return "JOKER"
-    return f"{card.rank.value}{_SUIT_CODE[card.suit] if card.suit else ''}"
-
-
-def parse_card_code(code: str) -> Card | None:
-    code = code.strip().upper()
-    if code == "JOKER":
-        return Card(rank=Rank.JOKER)
-    if len(code) < 2 or code[-1] not in _CODE_SUIT:
-        return None
-    try:
-        rank = Rank(code[:-1])
-    except ValueError:
-        return None
-    return None if rank is Rank.JOKER else Card(rank=rank, suit=_CODE_SUIT[code[-1]])
 
 
 def card_options(cards: list[Card]) -> list[QuestionOption]:

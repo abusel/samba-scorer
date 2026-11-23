@@ -4,6 +4,8 @@ from typing import Literal
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+Effort = Literal["low", "medium", "high", "xhigh", "max"]
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
@@ -17,8 +19,12 @@ class Settings(BaseSettings):
 
     # LLM
     anthropic_api_key: SecretStr | None = None  # falls back to the SDK's own credential resolution
-    llm_model: str = "claude-opus-5-5"
-    llm_effort: Literal["low", "medium", "high", "xhigh", "max"] = "high"
+    # Model and effort per call type. Chosen for cost: a scored hand (four racks plus the
+    # board) has to stay well under ~$0.50. See README "LLM cost".
+    hand_llm_model: str = "claude-sonnet-5-5"
+    hand_llm_effort: Effort = "medium"
+    board_llm_model: str = "claude-sonnet-5-5"
+    board_llm_effort: Effort = "medium"
     llm_max_tokens: int = 16000
     llm_timeout_seconds: float = 300.0  # multi-photo board reads at high effort can be slow
 

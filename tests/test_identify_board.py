@@ -3,15 +3,14 @@ import httpx
 from sqlalchemy import func, select
 
 from app.db import get_sessionmaker
-from app.llm.card_schema import LlmCard
 from app.llm.identify_board import (
     IdentifyBoardLlmOutput,
+    LlmCluster,
     LlmMeld,
+    LlmMeldCardQuestion,
     LlmPhotoRequest,
     LlmPile,
     LlmRedThreePile,
-    LlmTeamCards,
-    LlmUnassigned,
     build_content,
     normalize,
 )
@@ -22,88 +21,77 @@ from tests.conftest import fake_response, png_bytes, register
 URL = "/api/v1/boards"
 
 
-def card(rank: str, suit: str | None = None, confidence: str = "high") -> LlmCard:
-    return LlmCard(rank=rank, suit=suit, confidence=confidence)
+def meld(kind, cards, *, owner="A", unsure=(), cut_off=False, photos=(1,)) -> LlmMeld:
+    return LlmMeld(
+        owner=owner, kind=kind, cards=list(cards), unsure_cards=list(unsure), cut_off=cut_off, photos=list(photos)
+    )
 
 
-def meld(kind, cards, *, rank=None, suit=None, cut_off=False, photos=(1,)) -> LlmMeld:
-    return LlmMeld(kind=kind, rank=rank, suit=suit, cards=cards, cut_off=cut_off, photos=list(photos))
+def pile(category, top, *, owner="A", cut_off=False, photos=(1,)) -> LlmPile:
+    return LlmPile(owner=owner, category=category, top_card=top, cut_off=cut_off, photos=list(photos))
 
 
-def pile(category, top, *, cut_off=False, photos=(1,)) -> LlmPile:
-    return LlmPile(category=category, top_card=top, cut_off=cut_off, photos=list(photos))
+def red_threes(owner="A", *, cut_off=False, photos=(1,)) -> LlmRedThreePile:
+    return LlmRedThreePile(owner=owner, cut_off=cut_off, photos=list(photos))
 
 
-def team(open_melds=(), piles=(), red_three_pile=None) -> LlmTeamCards:
-    return LlmTeamCards(open_melds=list(open_melds), scoring_piles=list(piles), red_three_pile=red_three_pile)
-
-
-RED_THREES = LlmRedThreePile(cut_off=False, photos=[1])
+def output(
+    melds=(),
+    piles=(),
+    reds=(),
+    clusters=(),
+    *,
+    complete=True,
+    requests=(),
+    questions=(),
+    outcome="identified",
+    notes=None,
+) -> IdentifyBoardLlmOutput:
+    return IdentifyBoardLlmOutput(
+        outcome=outcome,
+        melds=list(melds),
+        piles=list(piles),
+        red_three_piles=list(reds),
+        unassigned_clusters=list(clusters),
+        complete=complete,
+        photo_requests=list(requests),
+        questions=list(questions),
+        notes=notes,
+    )
 
 
 def empty_output(outcome: str, notes: str | None = None) -> IdentifyBoardLlmOutput:
-    return IdentifyBoardLlmOutput(
-        outcome=outcome,
-        team_a=team(),
-        team_b=team(),
-        unassigned=[],
-        complete=False,
-        photo_requests=[],
-        questions=[],
-        notes=notes,
-    )
+    return output(complete=False, outcome=outcome, notes=notes)
 
 
 # Roughly the example table, photographed from a Team A seat (bottom of the frame):
 # Team A's open canastas across the top, its scoring piles cut off along the bottom edge;
 # Team B's canastas on the right.
 A_OPEN = [
-    meld("canasta", [card("6", s) for s in ("diamonds", "clubs", "clubs", "diamonds", "spades", "diamonds")], rank="6"),
-    meld("wild_canasta", [card("2", "hearts"), card("2", "diamonds"), card("2", "clubs")]),
+    meld("canasta", ["6D", "6C", "6C", "6D", "6S", "6D"]),
+    meld("wild_canasta", ["2H", "2D", "2C"]),
 ]
 B_OPEN = [
-    meld(
-        "canasta",
-        [card("JOKER"), *[card("K", s) for s in ("clubs", "spades", "hearts", "clubs", "diamonds")]],
-        rank="K",
-    ),
-    meld("samba", [card(r, "hearts") for r in ("6", "7", "8", "9", "10")], suit="hearts"),
+    meld("canasta", ["JOKER", "KC", "KS", "KH", "KC", "KD"], owner="B"),
+    meld("samba", ["6H", "7H", "8H", "9H", "10H"], owner="B"),
 ]
-CUT_PILES = [pile("dirty", card("5", "spades"), cut_off=True), pile("unknown", None, cut_off=True)]
+CUT_PILES = [pile("dirty", "5S", cut_off=True), pile("unknown", None, cut_off=True)]
 REQUEST = LlmPhotoRequest(
     team="A", zone="scoring_piles", shoot_from_team="A", reason="The piles along the bottom edge of photo 1 are cut off"
 )
 
 
 def first_photo_reading() -> IdentifyBoardLlmOutput:
-    return IdentifyBoardLlmOutput(
-        outcome="identified",
-        team_a=team(A_OPEN, CUT_PILES, RED_THREES),
-        team_b=team(B_OPEN),
-        unassigned=[],
-        complete=False,
-        photo_requests=[REQUEST],
-        questions=[],
-        notes=None,
-    )
+    return output([*A_OPEN, *B_OPEN], CUT_PILES, [red_threes("A")], complete=False, requests=[REQUEST])
 
 
 def merged_reading() -> IdentifyBoardLlmOutput:
     piles = [
-        pile("dirty", card("5", "spades"), photos=(1, 2)),
-        pile("samba", card("9", "diamonds"), photos=(2,)),
-        pile("clean", card("Q", "spades"), photos=(2,)),
+        pile("dirty", "5S", photos=(1, 2)),
+        pile("samba", "9D", photos=(2,)),
+        pile("clean", "QS", photos=(2,)),
     ]
-    return IdentifyBoardLlmOutput(
-        outcome="identified",
-        team_a=team(A_OPEN, piles, RED_THREES),
-        team_b=team(B_OPEN),
-        unassigned=[],
-        complete=True,
-        photo_requests=[],
-        questions=[],
-        notes=None,
-    )
+    return output([*A_OPEN, *B_OPEN], piles, [red_threes("A")])
 
 
 async def balance(client, headers) -> int:
@@ -266,26 +254,64 @@ async def test_scans_are_private(client, auth_headers, fake_llm):
 
 def test_normalize_distrusts_complete_when_something_is_cut_off():
     out = merged_reading()
-    out.team_b = team(B_OPEN, [pile("clean", card("Q", "clubs"), cut_off=True)])
+    out.piles.append(pile("clean", "QC", owner="B", cut_off=True))
     reading = normalize(out, photo_count=2)
     assert reading.complete is False
     assert [r.zone for r in reading.photo_requests] == ["table"]
 
 
+def test_normalize_groups_by_owner_and_derives_rank_and_suit():
+    reading = normalize(merged_reading(), photo_count=2)
+    a, b = reading.team_a, reading.team_b
+    assert [(m.kind, m.rank, m.suit) for m in a.open_melds] == [("canasta", "6", None), ("wild_canasta", None, None)]
+    assert [(m.kind, m.rank, m.suit) for m in b.open_melds] == [("canasta", "K", None), ("samba", None, "hearts")]
+    assert b.open_melds[0].cards[0].rank == "JOKER" and b.open_melds[0].cards[0].suit is None
+    assert [p.top_card.suit for p in a.scoring_piles] == ["spades", "diamonds", "spades"]
+
+
+def test_normalize_unsure_cards_and_bad_codes():
+    out = output([meld("canasta", ["8H", "8?", "8S", "8D"], unsure=[3])])
+    [m] = normalize(out, photo_count=1).team_a.open_melds
+    # "8?" doesn't parse and is dropped; the unsure marker on index 3 moves to the kept 8D.
+    assert [(c.suit, c.confidence) for c in m.cards] == [("hearts", "high"), ("spades", "high"), ("diamonds", "low")]
+
+
 def test_normalize_keeps_unassigned_and_cleans_fields():
-    odd = meld(
-        "samba", [card("4", "spades"), card("5", "spades"), card("6", "spades")], rank="4", suit="spades", photos=(1, 7)
-    )
+    odd = meld("samba", ["4S", "5S", "6S"], owner="U1", photos=(1, 7))
     out = merged_reading()
-    out.unassigned = [
-        LlmUnassigned(location="Bottom-left corner", open_melds=[odd], scoring_piles=[], red_three_pile=None),
-        LlmUnassigned(location="Nothing here", open_melds=[], scoring_piles=[], red_three_pile=None),
+    out.melds.append(odd)
+    out.unassigned_clusters = [
+        LlmCluster(id="U0", location="Nothing here"),
+        LlmCluster(id="U1", location="Bottom-left corner"),
     ]
     reading = normalize(out, photo_count=2)
     [u] = reading.unassigned  # empty cluster dropped
     m = u.open_melds[0]
     assert u.location == "Bottom-left corner"
     assert m.rank is None and m.suit == "spades" and m.photos == [1]
+
+
+def test_normalize_unknown_owner_becomes_an_unassigned_cluster():
+    out = output([meld("canasta", ["9C", "9D", "9H"], owner="north side")])
+    reading = normalize(out, photo_count=1)
+    assert reading.team_a.is_empty() and len(reading.unassigned) == 1
+    assert reading.unassigned[0].location == "Not specified"
+
+
+def test_normalize_accepts_team_prefixed_owners():
+    reading = normalize(output([meld("canasta", ["9C", "9D", "9H"], owner="Team B")]), photo_count=1)
+    assert len(reading.team_b.open_melds) == 1
+
+
+def test_normalize_maps_question_meld_index_to_owner_and_position():
+    q = lambda mi, ci: LlmMeldCardQuestion(  # noqa: E731
+        kind="which_card", card_index=ci, candidates=["KS", "KC"], reason="r", meld_index=mi
+    )
+    out = merged_reading()
+    out.questions = [q(2, 2), q(9, 0), q(2, 99)]
+    [kept] = normalize(out, photo_count=2).questions
+    assert (kept.owner, kept.meld_index, kept.card_index) == ("B", 0, 2)
+    assert [c.suit for c in kept.candidates] == ["spades", "clubs"]
 
 
 def test_normalize_identified_but_empty_is_unreadable():
@@ -297,7 +323,7 @@ def test_normalize_identified_but_empty_is_unreadable():
 
 def test_cut_off_red_three_pile_blocks_complete():
     out = merged_reading()
-    out.team_b = team(B_OPEN, [], LlmRedThreePile(cut_off=True, photos=[1, 9]))
+    out.red_three_piles.append(red_threes("B", cut_off=True, photos=(1, 9)))
     reading = normalize(out, photo_count=2)
     assert reading.complete is False
     assert reading.team_b.red_three_pile.photos == [1]
@@ -305,7 +331,6 @@ def test_cut_off_red_three_pile_blocks_complete():
 
 def test_red_three_pile_alone_counts_as_unassigned_content():
     out = merged_reading()
-    out.unassigned = [
-        LlmUnassigned(location="Near the discard holder", open_melds=[], scoring_piles=[], red_three_pile=RED_THREES)
-    ]
+    out.unassigned_clusters = [LlmCluster(id="U0", location="Near the discard holder")]
+    out.red_three_piles.append(red_threes("U0"))
     assert len(normalize(out, photo_count=2).unassigned) == 1

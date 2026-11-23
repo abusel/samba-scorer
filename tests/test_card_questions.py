@@ -3,16 +3,15 @@
 import pytest
 
 from app.errors import AppError
-from app.llm.card_schema import CardQuestion, LlmCardFace, LlmCardQuestionFields, ReadCard
+from app.llm.card_schema import CardQuestion, LlmCardQuestionFields, ReadCard
 from app.llm.identify_board import BoardReading, Meld, MeldCardQuestion, TeamCards, UnassignedCards
-from app.llm.identify_board import normalize as normalize_board
 from app.llm.identify_hand import HandReading
 from app.services.board_questions import apply_answers, build_questions
 from app.services.hand_questions import apply_hand_answers, build_hand_questions
 from app.services.questions import parse_card_code
 from tests.conftest import fake_response
-from tests.test_identify_board import first_photo_reading, meld, start_scan
-from tests.test_identify_hand import card, hand_output
+from tests.test_identify_board import first_photo_reading, start_scan
+from tests.test_identify_hand import hand_output
 
 NAMES = {"A": "Us", "B": "Them"}
 
@@ -105,10 +104,10 @@ async def test_hand_questions_api(client, auth_headers, fake_llm):
     q = LlmCardQuestionFields(
         kind="which_card",
         card_index=1,
-        candidates=[LlmCardFace(rank="8", suit="diamonds"), LlmCardFace(rank="6", suit="diamonds")],
+        candidates=["8D", "6D"],
         reason="Covered by the joker.",
     )
-    fake_llm.response = fake_response(hand_output([card("K", "spades"), card("8", "diamonds", "low")], questions=[q]))
+    fake_llm.response = fake_response(hand_output(["KS", "8D"], unsure=[1], questions=[q]))
     scan_id = (
         await client.post("/api/v1/hands", files={"image": ("r.png", _png(), "image/png")}, headers=auth_headers)
     ).json()["scan_id"]
@@ -231,27 +230,6 @@ def test_unassigned_meld_questions_wait_for_the_team():
     qset = build_questions(reading, NAMES, answers)
     assert non_red_three_ids(qset) == ["U0.team", "U0.m0.c0.card"]
     assert "Us's Qs canasta" in qset.questions[1].prompt
-
-
-def test_board_normalize_keeps_valid_model_questions_and_remaps_unassigned():
-    out = first_photo_reading()
-    from app.llm.identify_board import LlmMeldCardQuestion, LlmUnassigned
-
-    q = lambda owner, mi, ci: LlmMeldCardQuestion(  # noqa: E731
-        kind="how_many", card_index=ci, candidates=[], reason="r", owner=owner, meld_index=mi
-    )
-    out.unassigned = [
-        LlmUnassigned(location="empty", open_melds=[], scoring_piles=[], red_three_pile=None),
-        LlmUnassigned(
-            location="corner",
-            open_melds=[meld("canasta", [card("9", "clubs")], rank="9")],
-            scoring_piles=[],
-            red_three_pile=None,
-        ),
-    ]
-    out.questions = [q("A", 0, 1), q("B", 9, 0), q("A", 0, 99), q("u1", 0, 0), q("U0", 0, 0)]
-    reading = normalize_board(out, photo_count=1)
-    assert [(x.owner, x.meld_index, x.card_index) for x in reading.questions] == [("A", 0, 1), ("U0", 0, 0)]
 
 
 async def test_board_scan_reports_questions_remaining(client, auth_headers, fake_llm):

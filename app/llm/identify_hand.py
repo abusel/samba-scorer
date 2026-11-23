@@ -14,12 +14,12 @@ import anthropic
 from pydantic import BaseModel, Field
 
 from app.llm.card_schema import (
+    CARD_CODES_HELP,
     CardQuestion,
-    LlmCard,
     LlmCardQuestionFields,
     ReadCard,
+    read_cards,
     to_card_question,
-    to_read_card,
 )
 from app.llm.client import LlmOptions, StructuredResult, parse_structured
 from app.llm.images import PreparedImage
@@ -46,9 +46,9 @@ What to report:
 - Only cards on the rack, facing the camera. Ignore cards on the table, melds, the \
 discard pile, the draw pile, and face-down cards.
 - outcome "identified": a rack with readable cards is present. List every card, left \
-to right. If a card is partly hidden, blurry or ambiguous, give your best reading, mark \
-it confidence "low", and ask about it (below) rather than leaving it out. Use suit null \
-for a non-joker only when the suit is truly not visible. Jokers always have suit null.
+to right, as card codes. If a card is partly hidden, blurry or ambiguous, give your best \
+reading, put its index in unsure_cards, and ask about it (below) rather than leaving it out.
+- {codes}
 - outcome "no_rack": the photos do not show a rack or hand of playing cards (for \
 example they show the table, a person, or something unrelated). Return an empty card list.
 - outcome "unreadable": a rack is present but the photos are too blurry, dark, glared, \
@@ -63,14 +63,14 @@ the next photo (for example: "The right end of the rack is cut off. Take a close
 photo of the right half of the rack.").
 - questions: ask the player about one specific card they can check by looking at their \
 rack. "which_card" when you can't tell which card it is (give 2-4 candidates, most \
-likely first); "how_many" when identical cards are stacked so exactly in one spot that \
-you can't count them. card_index is the card's 0-based position in your cards list. \
-Every low-confidence card should have a question or be covered by a photo request.
+likely first, as card codes); "how_many" when identical cards are stacked so exactly in \
+one spot that you can't count them. card_index is the card's 0-based position in your \
+cards list. Every unsure card should have a question or be covered by a photo request.
 - Don't ask about cards you can read clearly.
 - complete=true if no photo request is needed (questions alone are fine). Otherwise false.
 - notes: one or two short sentences for the player, or null. For "no_rack" and \
 "unreadable", say what's wrong and how to retake the photo.
-"""
+""".replace("{codes}", CARD_CODES_HELP)
 
 Outcome = Literal["identified", "no_rack", "unreadable"]
 
@@ -79,7 +79,8 @@ class IdentifyHandLlmOutput(BaseModel):
     """Schema the model is constrained to via structured outputs."""
 
     outcome: Outcome
-    cards: list[LlmCard]
+    cards: list[str] = Field(description="Every card on the rack, left to right, as card codes.")
+    unsure_cards: list[int] = Field(description="0-based indexes into cards of cards you're not sure about.")
     complete: bool
     photo_requests: list[str] = Field(description="One instruction per gap: what's unclear and how to retake.")
     questions: list[LlmCardQuestionFields]
@@ -136,8 +137,10 @@ def normalize(out: IdentifyHandLlmOutput) -> HandReading:
         # A rack with zero readable cards is effectively unreadable.
         return _empty("unreadable", out.notes or "No cards could be read on the rack.")
 
-    cards = [to_read_card(c) for c in out.cards]
-    questions = [q for q in (to_card_question(q, len(cards)) for q in out.questions) if q is not None]
+    cards, index_map = read_cards(out.cards, out.unsure_cards)
+    if not cards:
+        return _empty("unreadable", out.notes or "No cards could be read on the rack.")
+    questions = [q for q in (to_card_question(q, index_map) for q in out.questions) if q is not None]
     requests = [r.strip() for r in out.photo_requests if r.strip()]
     complete = out.complete and not requests
     if not complete and not requests:

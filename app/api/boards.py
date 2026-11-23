@@ -61,11 +61,11 @@ TeamName = Annotated[str, Form(min_length=1, max_length=40)]
 
 
 def _spec(settings: Settings, client: anthropic.AsyncAnthropic) -> scans.ScanSpec:
-    opts = LlmOptions.from_settings(settings)
+    opts = LlmOptions.for_board(settings)
     return scans.ScanSpec(
         kind=ScanKind.BOARD,
         job_kind=LlmJobKind.IDENTIFY_BOARD,
-        model=settings.llm_model,
+        model=settings.board_llm_model,
         cost=settings.board_scan_credit_cost,
         max_photos=settings.board_scan_max_photos,
         outcome_errors={

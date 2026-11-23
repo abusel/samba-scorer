@@ -9,20 +9,21 @@ is complete and, if not, what's missing and from which team's side to take the n
 Every call sees all photos taken so far and merges them into a single reading.
 """
 
+from collections import Counter
 from dataclasses import replace
 from typing import Literal
 
 import anthropic
 from pydantic import BaseModel, Field
 
-from app.cards import Rank, Suit
+from app.cards import Rank, Suit, parse_card_code
 from app.llm.card_schema import (
+    CARD_CODES_HELP,
     CardQuestion,
-    LlmCard,
     LlmCardQuestionFields,
     ReadCard,
+    read_cards,
     to_card_question,
-    to_read_card,
 )
 from app.llm.client import LlmOptions, StructuredResult, parse_structured
 from app.llm.images import PreparedImage
@@ -67,9 +68,10 @@ Which team is which:
 players sit nearest the camera and directly across (far side); the other team's players \
 sit to the camera's left and right. Cards sitting in front of a player belong to that \
 player's team.
-- Assign every open meld, scoring pile and red-three pile to Team A or Team B. If a cluster \
+- Give every open meld, scoring pile and red-three pile an owner: "A" or "B". If a cluster \
 of cards can't be attributed confidently (for example it sits in a corner between two \
-seats), put it in "unassigned" with a description of where it is instead of guessing.
+seats), list the cluster in unassigned_clusters with an id ("U0", "U1", ...) and a \
+description of where it is, and use that id as the owner instead of guessing.
 
 Ignore: the draw pile, the discard pile and its holder, card racks or holders and the \
 cards in them, players' hands, score sheets and anything else that isn't a meld, a \
@@ -81,21 +83,22 @@ in the order taken. Merge them into one reading: report each physical meld or pi
 even if it appears in several photos, using the clearest view.
 
 Reading cards:
-- For each open meld give its kind, its rank (canastas) or suit (sambas), and every \
-visible card. List samba cards in sequence order. If a card is partly hidden or \
-ambiguous, give your best reading with confidence "low" rather than leaving it out.
+- {codes}
+- For each open meld give its owner, its kind, and every visible card. List samba cards \
+in sequence order. If a card is partly hidden or ambiguous, give your best reading and \
+put its index in unsure_cards rather than leaving it out.
+- For each scoring pile give its owner, its category and its top card.
 - Set cut_off=true on a meld or pile that runs outside every photo's frame or is covered \
 in every photo, so it may be missing cards or its top card can't be read.
-- For each team, report whether you see its red-three pile. You can't count the cards \
-in it; the player will be asked.
+- List each team's red-three pile if you see one. You can't count the cards in it; the \
+player will be asked.
 
 Questions about open-meld cards:
 - When the player could settle something by looking at the table, ask instead of \
 guessing: "which_card" when you can't tell which card one meld card is (give 2-4 \
-candidates, most likely first); "how_many" when identical cards in a meld are stacked \
-so exactly you can't count them. Identify the card by owner ("A", "B", or "U0", "U1", \
-... for the 0-based unassigned clusters), the meld's 0-based index in that owner's \
-open_melds, and the card's 0-based index in the meld's cards. Every low-confidence \
+candidates as card codes, most likely first); "how_many" when identical cards in a \
+meld are stacked so exactly you can't count them. Identify the card by the meld's \
+0-based index in melds and the card's 0-based index in that meld's cards. Every unsure \
 meld card should have a question or be covered by a photo request. Don't ask about \
 cards you can read clearly, and prefer a photo request when a new photo would show it.
 
@@ -117,7 +120,7 @@ player's rack, or something unrelated). Leave everything empty.
 - "unreadable": melds are present but the photos are too blurry, dark, glared or far \
 away to read. Leave everything empty and say how to retake in notes.
 - notes: one or two short sentences for the player, or null.
-"""
+""".replace("{codes}", CARD_CODES_HELP)
 
 MeldKind = Literal["canasta", "samba", "wild_canasta", "unclear"]
 PileCategory = Literal["samba", "sevens", "wild", "clean", "dirty", "unknown"]
@@ -126,40 +129,41 @@ Outcome = Literal["identified", "no_board", "unreadable"]
 
 
 # ---- Schema the model fills in (structured outputs) ----
+# Kept deliberately flat, with cards as short string codes: structured outputs compile the
+# schema into a grammar, and nesting card objects inside per-team containers made that
+# grammar too large for the API to accept.
+
+_OWNER = Field(description='"A", "B", or the id of an unassigned cluster ("U0", "U1", ...).')
+_CUT_OFF = Field(description="Partly outside the frame or covered in every photo.")
+_PHOTOS = Field(description="1-based numbers of the photos this appears in.")
 
 
 class LlmMeld(BaseModel):
+    owner: str = _OWNER
     kind: MeldKind
-    rank: Rank | None = Field(description="The rank of a canasta; null for other kinds.")
-    suit: Suit | None = Field(description="The suit of a samba; null for other kinds.")
-    cards: list[LlmCard] = Field(description="Every visible card in the meld; samba cards in sequence order.")
-    cut_off: bool = Field(description="Partly outside the frame or covered in every photo.")
-    photos: list[int] = Field(description="1-based numbers of the photos this appears in.")
+    cards: list[str] = Field(description="Every visible card as card codes; samba cards in sequence order.")
+    unsure_cards: list[int] = Field(description="0-based indexes into cards of cards you're not sure about.")
+    cut_off: bool = _CUT_OFF
+    photos: list[int] = _PHOTOS
 
 
 class LlmPile(BaseModel):
+    owner: str = _OWNER
     category: PileCategory
-    top_card: LlmCard | None = Field(description="The visible top card; null if it can't be read.")
-    cut_off: bool = Field(description="Partly outside the frame or covered in every photo.")
-    photos: list[int] = Field(description="1-based numbers of the photos this appears in.")
+    top_card: str | None = Field(description="Card code of the visible top card; null if it can't be read.")
+    cut_off: bool = _CUT_OFF
+    photos: list[int] = _PHOTOS
 
 
 class LlmRedThreePile(BaseModel):
-    cut_off: bool = Field(description="Partly outside the frame or covered in every photo.")
-    photos: list[int] = Field(description="1-based numbers of the photos this appears in.")
+    owner: str = _OWNER
+    cut_off: bool = _CUT_OFF
+    photos: list[int] = _PHOTOS
 
 
-class LlmTeamCards(BaseModel):
-    open_melds: list[LlmMeld]
-    scoring_piles: list[LlmPile]
-    red_three_pile: LlmRedThreePile | None = Field(description="The team's red-three pile; null if none is seen.")
-
-
-class LlmUnassigned(BaseModel):
+class LlmCluster(BaseModel):
+    id: str = Field(description='"U0", "U1", ...')
     location: str = Field(description="Where this cluster is, relative to photo 1's frame and nearby landmarks.")
-    open_melds: list[LlmMeld]
-    scoring_piles: list[LlmPile]
-    red_three_pile: LlmRedThreePile | None
 
 
 class LlmPhotoRequest(BaseModel):
@@ -172,15 +176,15 @@ class LlmPhotoRequest(BaseModel):
 
 
 class LlmMeldCardQuestion(LlmCardQuestionFields):
-    owner: str = Field(description='"A", "B", or "U<n>" for the n-th (0-based) unassigned cluster.')
-    meld_index: int = Field(description="0-based index of the meld in that owner's open_melds.")
+    meld_index: int = Field(description="0-based index of the meld in melds.")
 
 
 class IdentifyBoardLlmOutput(BaseModel):
     outcome: Outcome
-    team_a: LlmTeamCards
-    team_b: LlmTeamCards
-    unassigned: list[LlmUnassigned]
+    melds: list[LlmMeld]
+    piles: list[LlmPile]
+    red_three_piles: list[LlmRedThreePile]
+    unassigned_clusters: list[LlmCluster]
     complete: bool
     photo_requests: list[LlmPhotoRequest]
     questions: list[LlmMeldCardQuestion]
@@ -318,16 +322,72 @@ def normalize(out: IdentifyBoardLlmOutput, *, photo_count: int) -> BoardReading:
     if out.outcome != "identified":
         return _empty(out.outcome, out.notes)
 
-    team_a = _team(out.team_a, photo_count)
-    team_b = _team(out.team_b, photo_count)
-    # Drop empty clusters, remembering where the kept ones moved so questions still point right.
+    # Unassigned clusters, in the order declared; owners we can't place go to a catch-all.
+    cluster_ids: list[str] = []
+    locations: dict[str, str] = {}
+    for c in out.unassigned_clusters:
+        cid = _owner_key(c.id)
+        if cid not in ("A", "B") and cid not in locations:
+            cluster_ids.append(cid)
+            locations[cid] = c.location
+
+    def owner_of(raw: str) -> str:
+        key = _owner_key(raw)
+        if key in ("A", "B") or key in locations:
+            return key
+        if "?" not in locations:
+            cluster_ids.append("?")
+            locations["?"] = "Not specified"
+        return "?"
+
+    groups: dict[str, TeamCards] = {}
+
+    def group(owner: str) -> TeamCards:
+        return groups.setdefault(owner, TeamCards())
+
+    # model meld index -> (owner, index within owner, card index map)
+    meld_refs: dict[int, tuple[str, int, dict[int, int]]] = {}
+    for i, m in enumerate(out.melds):
+        cards, index_map = read_cards(m.cards, m.unsure_cards)
+        if not cards:
+            continue
+        owner = owner_of(m.owner)
+        melds = group(owner).open_melds
+        meld_refs[i] = (owner, len(melds), index_map)
+        melds.append(
+            Meld(
+                kind=m.kind,
+                rank=_canasta_rank(cards) if m.kind == "canasta" else None,
+                suit=_samba_suit(cards) if m.kind == "samba" else None,
+                cards=cards,
+                cut_off=m.cut_off,
+                photos=_photos(m.photos, photo_count),
+            )
+        )
+    for p in out.piles:
+        top = parse_card_code(p.top_card, allow_unknown_suit=True) if p.top_card else None
+        group(owner_of(p.owner)).scoring_piles.append(
+            Pile(
+                category=p.category,
+                top_card=ReadCard(rank=top.rank, suit=top.suit, confidence="high") if top else None,
+                cut_off=p.cut_off,
+                photos=_photos(p.photos, photo_count),
+            )
+        )
+    for r in out.red_three_piles:
+        g = group(owner_of(r.owner))
+        if g.red_three_pile is None:  # one per owner
+            g.red_three_pile = RedThreePile(cut_off=r.cut_off, photos=_photos(r.photos, photo_count))
+
+    team_a, team_b = group("A"), group("B")
+    # Drop empty clusters and renumber the rest U0, U1, ... so ids match list positions.
     unassigned: list[UnassignedCards] = []
     owner_map = {"A": "A", "B": "B"}
-    for i, u in enumerate(out.unassigned):
-        cluster = UnassignedCards(location=u.location, **_team(u, photo_count).model_dump())
-        if not cluster.is_empty():
-            owner_map[f"U{i}"] = f"U{len(unassigned)}"
-            unassigned.append(cluster)
+    for cid in cluster_ids:
+        g = groups.get(cid)
+        if g is not None and not g.is_empty():
+            owner_map[cid] = f"U{len(unassigned)}"
+            unassigned.append(UnassignedCards(location=locations[cid], **g.model_dump()))
     if team_a.is_empty() and team_b.is_empty() and not unassigned:
         return _empty("unreadable", out.notes or "No melds or scoring piles could be read on the table.")
 
@@ -337,71 +397,44 @@ def normalize(out: IdentifyBoardLlmOutput, *, photo_count: int) -> BoardReading:
     complete = out.complete and not requests and not any_cut_off
     if not complete and not requests:
         requests = [
-            PhotoRequest(
-                team=None,
-                zone="table",
-                shoot_from_team=None,
-                reason="Some cards are cut off or covered.",
-            )
+            PhotoRequest(team=None, zone="table", shoot_from_team=None, reason="Some cards are cut off or covered.")
         ]
-    reading = BoardReading(
+
+    questions: list[MeldCardQuestion] = []
+    for q in out.questions:
+        ref = meld_refs.get(q.meld_index)
+        if ref is None:
+            continue
+        owner, local_index, index_map = ref
+        card_q = to_card_question(q, index_map)
+        if card_q:
+            questions.append(MeldCardQuestion(**card_q.model_dump(), owner=owner_map[owner], meld_index=local_index))
+
+    return BoardReading(
         outcome="identified",
         team_a=team_a,
         team_b=team_b,
         unassigned=unassigned,
         complete=complete,
         photo_requests=requests if not complete else [],
+        questions=questions,
         notes=out.notes,
     )
-    reading.questions = _questions(out.questions, reading, owner_map)
-    return reading
 
 
-def _questions(
-    raw: list[LlmMeldCardQuestion], reading: BoardReading, owner_map: dict[str, str]
-) -> list[MeldCardQuestion]:
-    """Keep model questions that point at a real meld card; drop the rest."""
-    kept = []
-    for q in raw:
-        owner = owner_map.get(q.owner.strip().upper())
-        cards = reading.owner_cards(owner) if owner else None
-        if cards is None or not 0 <= q.meld_index < len(cards.open_melds):
-            continue
-        card_q = to_card_question(q, len(cards.open_melds[q.meld_index].cards))
-        if card_q:
-            kept.append(MeldCardQuestion(**card_q.model_dump(), owner=owner, meld_index=q.meld_index))
-    return kept
+def _owner_key(raw: str) -> str:
+    key = raw.strip().upper()
+    return key.removeprefix("TEAM").strip() if key.startswith("TEAM") else key
 
 
-def _team(t: LlmTeamCards | LlmUnassigned, photo_count: int) -> TeamCards:
-    return TeamCards(
-        open_melds=[_meld(m, photo_count) for m in t.open_melds],
-        scoring_piles=[
-            Pile(
-                category=p.category,
-                top_card=to_read_card(p.top_card) if p.top_card else None,
-                cut_off=p.cut_off,
-                photos=_photos(p.photos, photo_count),
-            )
-            for p in t.scoring_piles
-        ],
-        red_three_pile=(
-            RedThreePile(cut_off=t.red_three_pile.cut_off, photos=_photos(t.red_three_pile.photos, photo_count))
-            if t.red_three_pile
-            else None
-        ),
-    )
+def _canasta_rank(cards: list[ReadCard]) -> Rank | None:
+    naturals = [c.rank for c in cards if c.rank not in (Rank.TWO, Rank.JOKER)]
+    return Counter(naturals).most_common(1)[0][0] if naturals else None
 
 
-def _meld(m: LlmMeld, photo_count: int) -> Meld:
-    return Meld(
-        kind=m.kind,
-        rank=m.rank if m.kind == "canasta" else None,
-        suit=m.suit if m.kind == "samba" else None,
-        cards=[to_read_card(c) for c in m.cards],
-        cut_off=m.cut_off,
-        photos=_photos(m.photos, photo_count),
-    )
+def _samba_suit(cards: list[ReadCard]) -> Suit | None:
+    suits = [c.suit for c in cards if c.suit]
+    return Counter(suits).most_common(1)[0][0] if suits else None
 
 
 def _photos(photos: list[int], photo_count: int) -> list[int]:

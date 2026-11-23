@@ -48,11 +48,11 @@ ImageUpload = Annotated[UploadFile, File(description="Photo of one player's rack
 
 
 def _spec(settings: Settings, client: anthropic.AsyncAnthropic) -> scans.ScanSpec:
-    opts = LlmOptions.from_settings(settings)
+    opts = LlmOptions.for_hand(settings)
     return scans.ScanSpec(
         kind=ScanKind.HAND,
         job_kind=LlmJobKind.IDENTIFY_HAND,
-        model=settings.llm_model,
+        model=settings.hand_llm_model,
         cost=settings.hand_scan_credit_cost,
         max_photos=settings.hand_scan_max_photos,
         outcome_errors={

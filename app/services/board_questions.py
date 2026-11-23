@@ -24,13 +24,12 @@ or "U<n>" for the n-th unassigned cluster; "p<j>" is a scoring pile, "m<j>" an o
 
 from pydantic import BaseModel
 
-from app.cards import Rank, Suit
+from app.cards import SUIT_SYMBOL, Rank, Suit
 from app.errors import AppError
 from app.llm.card_schema import ReadCard
 from app.llm.identify_board import BoardReading, Meld, MeldKind, Pile, PileCategory, TeamCards, TeamKey
 from app.services.hand_questions import ResolvedCard, card_questions_by_index, resolve_card
 from app.services.questions import (
-    SUIT_SYMBOL,
     AnswerValue,
     Question,
     QuestionCollector,

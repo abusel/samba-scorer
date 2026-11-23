@@ -10,6 +10,9 @@ from app.config import Settings, get_settings
 # Server-side refusal fallback: if the primary model declines, the API re-runs the
 # request on a fallback model it picks by refusal category, inside the same call.
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
+# Models that accept server-side fallbacks. Claude Haiku 5.5 has none; a refusal there
+# just surfaces as image_rejected.
+FALLBACK_MODELS = {"claude-opus-5-5", "claude-sonnet-5-5", "claude-opus-5", "claude-fable-5-2", "claude-fable-5-1"}
 
 
 class LlmCallError(Exception):
@@ -53,8 +56,12 @@ class LlmOptions:
     max_tokens: int
 
     @classmethod
-    def from_settings(cls, settings: Settings) -> "LlmOptions":
-        return cls(model=settings.llm_model, effort=settings.llm_effort, max_tokens=settings.llm_max_tokens)
+    def for_hand(cls, settings: Settings) -> "LlmOptions":
+        return cls(model=settings.hand_llm_model, effort=settings.hand_llm_effort, max_tokens=settings.llm_max_tokens)
+
+    @classmethod
+    def for_board(cls, settings: Settings) -> "LlmOptions":
+        return cls(model=settings.board_llm_model, effort=settings.board_llm_effort, max_tokens=settings.llm_max_tokens)
 
 
 @dataclass(frozen=True)
@@ -74,12 +81,14 @@ async def parse_structured[T: BaseModel](
     output_format: type[T],
 ) -> StructuredResult[T]:
     """One user turn, answer constrained to `output_format`. Raises LlmCallError on any failure."""
+    fallback: dict[str, Any] = (
+        {"betas": [FALLBACK_BETA], "fallbacks": "default"} if opts.model in FALLBACK_MODELS else {}
+    )
     try:
         response = await client.beta.messages.parse(
             model=opts.model,
             max_tokens=opts.max_tokens,
-            betas=[FALLBACK_BETA],
-            fallbacks="default",
+            **fallback,
             output_config={"effort": opts.effort},
             output_format=output_format,
             system=system,

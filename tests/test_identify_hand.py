@@ -7,7 +7,7 @@ from PIL import Image
 from sqlalchemy import select
 
 from app.db import get_sessionmaker
-from app.llm.card_schema import LlmCard, LlmCardQuestionFields
+from app.llm.card_schema import LlmCardQuestionFields
 from app.llm.identify_hand import IdentifyHandLlmOutput, build_content, normalize
 from app.llm.images import prepare_image
 from app.models import LlmJob
@@ -16,14 +16,11 @@ from tests.conftest import fake_response, png_bytes
 URL = "/api/v1/hands"
 
 
-def card(rank: str, suit: str | None = None, confidence: str = "high") -> LlmCard:
-    return LlmCard(rank=rank, suit=suit, confidence=confidence)
-
-
-def hand_output(cards, *, complete=True, photo_requests=(), questions=(), notes=None, outcome="identified"):
+def hand_output(cards, *, unsure=(), complete=True, photo_requests=(), questions=(), notes=None, outcome="identified"):
     return IdentifyHandLlmOutput(
         outcome=outcome,
         cards=list(cards),
+        unsure_cards=list(unsure),
         complete=complete,
         photo_requests=list(photo_requests),
         questions=list(questions),
@@ -44,13 +41,14 @@ async def jobs() -> list[LlmJob]:
         return list(await s.scalars(select(LlmJob)))
 
 
-SEVENS = [card("7", "hearts"), card("7", "hearts")]  # six decks: duplicates are real
+SEVENS = ["7H", "7H"]  # six decks: duplicates are real
 
 
 async def test_identified_hand(client, auth_headers, fake_llm):
     fake_llm.response = fake_response(
         hand_output(
-            [*SEVENS, card("JOKER", "spades"), card("3", "diamonds", "low")],  # model mistake: joker suit dropped
+            [*SEVENS, "JOKER", "3D"],
+            unsure=[3],
             notes="The rightmost card is partly covered.",
         )
     )
@@ -64,8 +62,11 @@ async def test_identified_hand(client, auth_headers, fake_llm):
     assert body["credit_balance"] == 4  # charged once
     assert body["questions_remaining"] == 1  # the low-confidence 3♦ gets a "which card?" question
 
+    from app.config import get_settings
+
     call = fake_llm.calls[0]
-    assert call["model"] == "claude-opus-5-5" and call["fallbacks"] == "default"
+    assert call["model"] == get_settings().hand_llm_model
+    assert call["output_config"] == {"effort": get_settings().hand_llm_effort}
     assert call["messages"][0]["content"][0]["source"]["media_type"] == "image/png"
 
     [job] = await jobs()
@@ -78,7 +79,7 @@ async def test_model_requests_a_closer_photo_then_completes(client, auth_headers
     first = (await client.post(URL, files=upload(), headers=auth_headers)).json()
     assert first["status"] == "needs_more_photos" and first["photo_requests"] == [request]
 
-    fake_llm.response = fake_response(hand_output([*SEVENS, card("K", "spades")]))
+    fake_llm.response = fake_response(hand_output([*SEVENS, "KS"]))
     r = await client.post(f"{URL}/{first['scan_id']}/photos", files=upload(), headers=auth_headers)
     assert r.status_code == 200, r.text
     second = r.json()
@@ -164,7 +165,38 @@ async def test_board_scan_ids_are_not_hand_scans(client, auth_headers, fake_llm)
     assert r.status_code == 404 and r.json()["error"]["code"] == "scan_not_found"
 
 
+@pytest.mark.parametrize(
+    ("model", "sends_fallback"),
+    [("claude-opus-5-5", True), ("claude-sonnet-5-5", True), ("claude-haiku-5-5", False)],
+)
+async def test_refusal_fallback_only_for_models_that_support_it(fake_llm, model, sends_fallback):
+    from app.llm.client import LlmOptions
+    from app.llm.identify_hand import identify_hand
+
+    fake_llm.response = fake_response(hand_output(["KC"]), model=model)
+    await identify_hand(fake_llm, [prepare_image(png_bytes())], LlmOptions(model=model, effort="low", max_tokens=100))
+    call = fake_llm.calls[0]
+    assert ("fallbacks" in call) is sends_fallback and ("betas" in call) is sends_fallback
+
+
 # ---- normalize / content ----
+
+
+def test_normalize_parses_codes_and_unsure_cards():
+    reading = normalize(hand_output(["10H", "joker", "k", "Q♠", "ZZ", "2C"], unsure=[2, 5]))
+    got = [(c.rank, c.suit, c.confidence) for c in reading.cards]
+    # "ZZ" can't be read and is dropped; "k" is a king whose suit wasn't visible.
+    assert got == [
+        ("10", "hearts", "high"),
+        ("JOKER", None, "high"),
+        ("K", None, "low"),
+        ("Q", "spades", "high"),
+        ("2", "clubs", "low"),
+    ]
+
+
+def test_normalize_all_codes_unreadable_is_unreadable():
+    assert normalize(hand_output(["??", "XX"])).outcome == "unreadable"
 
 
 def test_normalize_drops_questions_pointing_at_missing_cards():
@@ -222,7 +254,7 @@ def test_prepare_image_converts_iphone_heic_to_jpeg():
 
 
 async def test_hand_scan_accepts_heic_upload(client, auth_headers, fake_llm):
-    fake_llm.response = fake_response(hand_output([card("K", "clubs")]))
+    fake_llm.response = fake_response(hand_output(["KC"]))
     r = await client.post(URL, files=upload(heic_bytes(), "IMG_0001.HEIC", "image/heic"), headers=auth_headers)
     assert r.status_code == 201, r.text
     assert fake_llm.calls[0]["messages"][0]["content"][0]["source"]["media_type"] == "image/jpeg"

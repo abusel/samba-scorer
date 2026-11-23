@@ -88,8 +88,9 @@ Alongside its reading, the model has two ways to resolve doubt:
   `incomplete` and questions fill the gaps.
 - **Ask a question about one card** → "which card is this?" (with 2-4 candidates) or "how
   many identical cards are stacked here?". These go to the player through the questions
-  endpoints and are applied without another model call. Any low-confidence card the model
-  didn't ask about gets a "which card?" question too.
+  endpoints and are applied without another model call. "Which card?" is only asked when the
+  answer changes the score (points go by rank, plus a 3's colour in a rack), so "A♦ or A♥?"
+  never is; an unsure card the model didn't ask about keeps its best reading unless it's a 3.
 
 ### Board scans
 
@@ -131,7 +132,7 @@ reading plus the house rules, asking only what the top card can't tell us:
 | unknown | — | its kind, then that kind's questions |
 | red-three pile | whether the team has one | how many red 3s (0 if no pile was seen) |
 | unassigned cluster | its location | which team, then its piles' and melds' questions |
-| open meld | its visible cards | the model's card questions; if cut off, totals (canastas: naturals / jokers / 2s, at least what's seen; sambas: lowest and highest card) |
+| open meld | its visible cards | the model's card questions that can change the score; if cut off, a canasta's natural count (no hidden wilds: only dirty canasta piles ask about jokers and 2s) or a samba's lowest and highest card |
 
 Each question has an `id`, a `kind`, `team` and `target` (the card / meld / pile it's
 about), a `prompt` (with team names), the model's `reason` when it asked, `input`

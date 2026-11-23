@@ -7,7 +7,7 @@ question too. Answers patch the hand directly.
 
 from pydantic import BaseModel
 
-from app.cards import Card, Rank
+from app.cards import Card, Rank, Suit, score_key
 from app.llm.card_schema import CardQuestion, ReadCard
 from app.llm.identify_hand import HandReading
 from app.services.questions import (
@@ -40,19 +40,36 @@ class HandQuestionSet(BaseModel):
     hand: ResolvedHand
 
 
+def answer_matters(read: Card, candidates: list[Card]) -> bool:
+    """Whether settling "which card is this?" can change the score.
+
+    Points depend on rank (and a 3's colour), so "A♦ or A♥?" isn't worth asking.
+    """
+    keys = {score_key(read), *(score_key(c) for c in candidates)}
+    return len(keys) > 1 or "3-unknown" in keys
+
+
 def card_questions_by_index(cards: list[ReadCard], asked: list[CardQuestion]) -> dict[int, dict[str, CardQuestion]]:
-    """Model questions per card (one per kind), plus "which card?" for unsure cards it didn't ask about."""
+    """The model's questions per card (one per kind) that can change the score.
+
+    An unsure card the model didn't ask about keeps its best reading, except a 3, whose
+    colour decides whether it costs 5 or 100 in a rack.
+    """
     by_index: dict[int, dict[str, CardQuestion]] = {}
     for q in asked:
+        if q.kind == "which_card" and not answer_matters(cards[q.card_index], q.candidates):
+            continue
         by_index.setdefault(q.card_index, {}).setdefault(q.kind, q)
     for i, card in enumerate(cards):
-        if card.confidence == "low" and i not in by_index:
+        if card.confidence == "low" and i not in by_index and card.rank is Rank.THREE:
+            read = [Card(rank=card.rank, suit=card.suit)] if card.suit else []
+            others = [Card(rank=Rank.THREE, suit=s) for s in (Suit.HEARTS, Suit.CLUBS) if s != card.suit]
             by_index[i] = {
                 "which_card": CardQuestion(
                     kind="which_card",
                     card_index=i,
-                    candidates=[Card(rank=card.rank, suit=card.suit)],
-                    reason="We weren't sure about this card.",
+                    candidates=read + others,
+                    reason="A red 3 left in a rack costs 100, a black 3 costs 5.",
                 )
             }
     return by_index

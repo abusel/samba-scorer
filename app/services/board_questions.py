@@ -272,10 +272,13 @@ class _Builder(QuestionCollector):
                 return value if isinstance(value, int) else None
 
             if meld.kind == "canasta":
+                # House rule: a canasta on the table has no wild cards beyond the ones you
+                # can see, so only its natural count is asked.
                 rank_text = f"{meld.rank.value}s" if meld.rank else "natural cards"
                 naturals = total("naturals", "meld_naturals", rank_text, seen_naturals, MAX_OF_A_RANK)
-            jokers = total("jokers", "meld_jokers", "jokers", seen_jokers, MAX_JOKERS)
-            twos = total("twos", "meld_twos", "2s", seen_twos, MAX_OF_A_RANK)
+            else:
+                jokers = total("jokers", "meld_jokers", "jokers", seen_jokers, MAX_JOKERS)
+                twos = total("twos", "meld_twos", "2s", seen_twos, MAX_OF_A_RANK)
 
         elif meld.cut_off and meld.kind == "samba":
             seen = [RUN_ORDER.index(c.rank.value) for c in cards if c.rank.value in RUN_ORDER]

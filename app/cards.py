@@ -81,3 +81,27 @@ def parse_card_code(code: str, *, allow_unknown_suit: bool = False) -> Card | No
     except ValueError:
         return None
     return None if rank is Rank.JOKER else Card(rank=rank, suit=_CODE_SUIT[code[-1]])
+
+
+# ---- Points ----
+
+
+def card_value(rank: Rank) -> int:
+    """Face value: joker 50, 2 and A 20, K-8 10, 7-4 5 (a black 3 in a rack is also 5)."""
+    if rank is Rank.JOKER:
+        return 50
+    if rank in (Rank.TWO, Rank.ACE):
+        return 20
+    if rank in (Rank.KING, Rank.QUEEN, Rank.JACK, Rank.TEN, Rank.NINE, Rank.EIGHT):
+        return 10
+    return 5
+
+
+def score_key(card: Card) -> str:
+    """What about a card can change a score: its value, and for a 3 its colour (a red 3
+    left in a rack costs 100, a black 3 costs 5). Two cards with the same key score alike."""
+    if card.rank is Rank.THREE:
+        if card.suit is None:
+            return "3-unknown"
+        return "3-red" if card.suit in (Suit.HEARTS, Suit.DIAMONDS) else "3-black"
+    return str(card_value(card.rank))

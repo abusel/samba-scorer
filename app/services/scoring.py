@@ -28,7 +28,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.cards import Rank, Suit
+from app.cards import Rank, Suit, card_value
 from app.llm.identify_board import TeamKey
 from app.services.board_questions import SAMBA_RUNS, ResolvedBoard, ResolvedMeld, ResolvedPile
 from app.services.hand_questions import ResolvedHand
@@ -50,16 +50,6 @@ _LABEL = {
     "samba": "samba",
     "super_samba": "super samba",
 }
-
-
-def card_value(rank: Rank) -> int:
-    if rank is Rank.JOKER:
-        return 50
-    if rank in (Rank.TWO, Rank.ACE):
-        return 20
-    if rank in (Rank.KING, Rank.QUEEN, Rank.JACK, Rank.TEN, Rank.NINE, Rank.EIGHT):
-        return 10
-    return 5  # 7-4 (and black 3s, which only matter in a rack)
 
 
 # ---- inputs ----

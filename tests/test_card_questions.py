@@ -84,17 +84,31 @@ def test_how_many_question_repeats_the_card():
     assert resolved.card_count == 4 and [c.rank for c in resolved.cards] == ["7", "7", "7", "Q"]
 
 
-def test_low_confidence_card_without_a_model_question_still_gets_asked():
+def test_unsure_card_without_a_model_question_keeps_its_reading():
     qset = build_hand_questions(hand([rc("5", "clubs", "low")]), {})
-    [q] = qset.questions
-    assert q.kind == "which_card" and q.options[0].value == "5C"
+    assert qset.questions == [] and qset.hand.complete
+    assert qset.hand.cards[0].rank == "5"
+
+
+def test_unsure_three_is_asked_because_colour_changes_the_score():
+    [q] = build_hand_questions(hand([rc("3", "diamonds", "low")]), {}).questions
+    assert q.kind == "which_card" and [o.value for o in q.options] == ["3D", "3H", "3C"]
+    assert "red 3" in q.reason
+
+
+def test_which_card_questions_that_cannot_change_the_score_are_dropped():
+    same_value = which(0, ("A", "diamonds"), ("A", "hearts"))
+    assert build_hand_questions(hand([rc("A", "diamonds", "low")], [same_value]), {}).questions == []
+    # A 3's colour matters in a rack, so the same shape of question is kept there.
+    red_or_black = which(0, ("3", "hearts"), ("3", "spades"))
+    assert len(build_hand_questions(hand([rc("3", "hearts", "low")], [red_or_black]), {}).questions) == 1
 
 
 @pytest.mark.parametrize(
     ("updates", "code"), [({"c0.card": "ZZ"}, "invalid_answer"), ({"c9.card": "KS"}, "unknown_question")]
 )
 def test_hand_answer_errors(updates, code):
-    reading = hand([rc("5", "clubs", "low")])
+    reading = hand([rc("5", "clubs", "low")], [which(0, ("5", "clubs"), ("K", "clubs"))])
     with pytest.raises(AppError) as e:
         apply_hand_answers(reading, {}, updates)
     assert e.value.code == code
@@ -159,14 +173,17 @@ def non_red_three_ids(qset) -> list[str]:
 
 def test_meld_card_questions_patch_the_meld():
     kings = m("canasta", [rc("JOKER"), rc("K", "clubs"), rc("K", "spades", "low")], rank="K")
+    # K♠ or K♣ scores the same, so that question isn't asked; K or 7 is.
     reading = board(b_melds=[kings], questions=[meld_q("B", 0, which(2, ("K", "spades"), ("K", "clubs")))])
+    assert non_red_three_ids(build_questions(reading, NAMES, {})) == []
+    reading = board(b_melds=[kings], questions=[meld_q("B", 0, which(2, ("K", "spades"), ("7", "spades")))])
     qset = build_questions(reading, NAMES, {})
     assert non_red_three_ids(qset) == ["B.m0.c2.card"]
     q = qset.questions[0]
     assert q.team == "B" and q.target == "B.m0.c2"
     assert q.prompt == "Which card is card 3 in Them's Ks canasta? We read it as the K♠."
 
-    answers = apply_answers(reading, NAMES, {}, {"B.m0.c2.card": "KC"})
+    answers = apply_answers(reading, NAMES, {}, {"B.m0.c2.card": "KC"})  # any card is accepted
     resolved = build_questions(reading, NAMES, answers).board.teams[1].open_melds[0]
     assert [c.suit for c in resolved.cards] == [None, "clubs", "clubs"]
     assert (resolved.naturals, resolved.jokers, resolved.twos, resolved.card_count) == (2, 1, 0, 3)
@@ -193,17 +210,25 @@ def test_cut_off_canasta_asks_totals_at_least_what_is_seen():
     fives = m("canasta", [rc("5", "spades"), rc("5", "clubs"), rc("2", "clubs")], rank="5", cut_off=True)
     reading = board(a_melds=[fives])
     qset = build_questions(reading, NAMES, {})
-    assert non_red_three_ids(qset) == ["A.m0.naturals", "A.m0.jokers", "A.m0.twos"]
-    nat, jok, two = qset.questions[:3]
+    # A canasta on the table has no hidden wilds (house rule): only its 5s are asked.
+    assert non_red_three_ids(qset) == ["A.m0.naturals"]
+    nat = qset.questions[0]
     assert nat.prompt == "Part of Us's 5s canasta is out of view. How many 5s are in it in total?"
-    assert (nat.min, nat.default, jok.min, two.min) == (2, 2, 0, 1)
+    assert (nat.min, nat.default) == (2, 2)
     assert qset.board.teams[0].open_melds[0].card_count is None
 
     with pytest.raises(AppError):
         apply_answers(reading, NAMES, {}, {"A.m0.naturals": 1})  # fewer than we can see
-    answers = apply_answers(reading, NAMES, {}, {"A.m0.naturals": 5, "A.m0.jokers": 1, "A.m0.twos": 1})
+    answers = apply_answers(reading, NAMES, {}, {"A.m0.naturals": 6})
     resolved = build_questions(reading, NAMES, answers).board.teams[0].open_melds[0]
-    assert (resolved.card_count, resolved.resolved) == (7, True)
+    # 6 fives + the one visible 2; no hidden wilds
+    assert (resolved.naturals, resolved.jokers, resolved.twos, resolved.card_count, resolved.resolved) == (
+        6,
+        0,
+        1,
+        7,
+        True,
+    )
 
 
 def test_cut_off_samba_asks_its_ends():
@@ -224,7 +249,7 @@ def test_unassigned_meld_questions_wait_for_the_team():
     cluster = UnassignedCards(
         location="Bottom-left corner", open_melds=[m("canasta", [rc("Q", "clubs", "low")], rank="Q")]
     )
-    reading = board(unassigned=[cluster])
+    reading = board(unassigned=[cluster], questions=[meld_q("U0", 0, which(0, ("Q", "clubs"), ("7", "clubs")))])
     assert non_red_three_ids(build_questions(reading, NAMES, {})) == ["U0.team"]
     answers = apply_answers(reading, NAMES, {}, {"U0.team": "A"})
     qset = build_questions(reading, NAMES, answers)
@@ -243,7 +268,10 @@ async def test_board_scan_reports_questions_remaining(client, auth_headers, fake
 
 def test_suitless_card_answer_is_accepted():
     # The model read a jack but not its suit; its own suggestion ("J") must be a valid answer.
-    reading = hand([rc("J", None, "low")])
+    from app.cards import Card
+
+    j_or_7 = CardQuestion(kind="which_card", card_index=0, candidates=[Card(rank="J"), Card(rank="7")], reason="r")
+    reading = hand([rc("J", None, "low")], [j_or_7])
     q = build_hand_questions(reading, {}).questions[0]
     assert q.default == "J"
     answers = apply_hand_answers(reading, {}, {"c0.card": q.default})

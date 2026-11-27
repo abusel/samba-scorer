@@ -1,7 +1,16 @@
 import type { ApiErrorBody } from "./types";
 
-// Same origin in dev (Vite proxies /api); in production, the API's own URL, e.g. the Railway service.
-const BASE = `${(import.meta.env.VITE_API_URL ?? "").replace(/\/$/, "")}/api/v1`;
+/**
+ * Same origin in dev (Vite proxies /api); in production, the API's own URL, e.g. the Railway
+ * service. A value without a scheme ("x.up.railway.app") would be treated as a path on this
+ * site, so https:// is added.
+ */
+function apiOrigin(raw: string | undefined): string {
+  const v = (raw ?? "").trim().replace(/\/+$/, "");
+  if (!v) return "";
+  return /^https?:\/\//.test(v) ? v : `https://${v}`;
+}
+const BASE = `${apiOrigin(import.meta.env.VITE_API_URL)}/api/v1`;
 const TOKEN_KEY = "samba.token";
 
 export class ApiError extends Error {

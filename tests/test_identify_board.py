@@ -27,8 +27,12 @@ def meld(kind, cards, *, owner="A", unsure=(), cut_off=False, photos=(1,)) -> Ll
     )
 
 
+_COLUMN = {"samba": "2000", "sevens": "2000", "wild": "2000", "clean": "500", "dirty": "300", "unknown": "unknown"}
+
+
 def pile(category, top, *, owner="A", cut_off=False, photos=(1,)) -> LlmPile:
-    return LlmPile(owner=owner, category=category, top_card=top, cut_off=cut_off, photos=list(photos))
+    """A scoring pile, described by the kind it should come out as (mapped to its column)."""
+    return LlmPile(owner=owner, column=_COLUMN[category], top_card=top, cut_off=cut_off, photos=list(photos))
 
 
 def red_threes(owner="A", *, cut_off=False, photos=(1,)) -> LlmRedThreePile:
@@ -399,3 +403,22 @@ def test_meld_kind_follows_from_the_cards_not_the_label():
         ("wild_canasta", None, None),
         ("samba", None, "hearts"),
     ]
+
+
+def test_pile_kind_comes_from_its_column_not_its_colour():
+    out = output(
+        piles=[
+            LlmPile(owner="A", column="2000", top_card="AD", cut_off=False, photos=[1]),  # red-topped samba
+            LlmPile(owner="A", column="2000", top_card="QS", cut_off=False, photos=[1]),  # black-topped samba
+            LlmPile(owner="A", column="2000", top_card="7D", cut_off=False, photos=[1]),
+            LlmPile(owner="A", column="2000", top_card="JOKER", cut_off=False, photos=[1]),
+            LlmPile(owner="A", column="500", top_card="4H", cut_off=False, photos=[1]),
+            LlmPile(owner="A", column="300", top_card="5S", cut_off=False, photos=[1]),
+            LlmPile(owner="A", column="unknown", top_card="KH", cut_off=True, photos=[1]),
+        ]
+    )
+    reading = normalize(out, photo_count=1)
+    assert [p.category for p in reading.team_a.scoring_piles] == [
+        "samba", "samba", "sevens", "wild", "clean", "dirty", "unknown"
+    ]  # fmt: skip
+    assert reading.layout_issues == []

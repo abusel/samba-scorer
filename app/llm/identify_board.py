@@ -59,25 +59,28 @@ fanned line of matching ranks); sambas are on the other side (suited runs).
 of the table and closer to the table's edge in front of one of the team's players. It \
 holds the team's completed melds, each squared into a pile of stacked cards. Once a team \
 has closed any meld it has a scoring area, so always look for both teams' scoring areas \
-behind their meld areas before answering. It is always laid out as three groups side by \
-side, in this order from left to right as seen from that team's own seat:
-  1. The 2,000-point group: completed sambas ("samba"), canastas of seven 7s ("sevens") \
-and canastas of seven wild cards ("wild").
-  2. The 500-point group: clean canastas ("clean").
-  3. The dirty group: canastas containing wild cards ("dirty").
-  Within a group the piles are laid in a column, each pile overlapping the one before it \
-so that only its top edge and corner index show. A column of piles can look like a run \
-or a line of loose cards, but it is not an open meld: whenever you see two or three \
-columns of overlapping piles next to each other (or a single pile beside them), that is \
-a team's scoring area. The piles look thicker than single cards.
-- How to classify a scoring pile, by its top card first and its group second:
-  - A joker or a 2 on top: "wild". A 7 on top: "sevens". Both always sit in the \
-2,000-point group.
-  - Any other card in the 2,000-point group: "samba".
-  - Clean canastas are topped with a red card, dirty canastas with a black card \
-(the table's convention), so a red-topped canasta pile is "clean" and a black-topped one \
-is "dirty".
-  - Use "unknown" only if you truly can't tell.
+behind their meld areas before answering.
+- The scoring area is always laid out as three columns side by side. Picture it the way \
+its own team sees it, with that team's edge of the table at the bottom (if the photo was \
+taken from the other side, mirror it). Then, from left to right:
+  1. The 2,000-point column: completed sambas, canastas of seven 7s and canastas of \
+seven wild cards.
+  2. The 500-point column: clean canastas.
+  3. The 300-point column: dirty canastas (with wild cards).
+  Within a column the piles overlap, each covering most of the one before it so that \
+only its top edge and corner index show. A column of piles can look like a run or a line \
+of loose cards, but it is not an open meld: whenever you see two or three columns of \
+overlapping piles next to each other (or a single pile beside them), that is a team's \
+scoring area. The piles look thicker than single cards.
+- For each scoring pile, report which column it sits in ("2000", "500" or "300"); that \
+decides what kind of pile it is. Work out the columns from their position, not from the \
+top cards: a samba's top card can be red or black, so colour doesn't tell a samba from a \
+canasta. Also give the top card. If a column has only some of its piles visible, or you \
+can't tell which column a pile is in, use "unknown" and say why in layout_issues only if \
+the layout itself looks wrong.
+- The table's conventions, which you can use to check yourself: jokers, 2s and 7s on top \
+only appear in the 2,000-point column; piles in the 500-point column have a red card on \
+top; piles in the 300-point column have a black card on top.
 - The team's red-three pile (a squared pile with a red 3 on top) sits with its scoring \
 area, usually at the top of a column. It is not a scoring pile.
 - Open sambas sit with their team's canastas in the meld area. A run of cards on its own \
@@ -87,7 +90,7 @@ column of that team's scoring piles, especially when the cards look stacked or t
 - Before answering, check each team: where are its melds, and where is its scoring area \
 behind them? If a team has melds on the table but you've found no scoring piles for it, \
 look again at the cards near the table edge behind its melds. If those are cut off by the \
-frame, report them as scoring piles with cut_off=true (category "unknown" if you can't \
+frame, report them as scoring piles with cut_off=true (column "unknown" if you can't \
 classify them) and request a photo of that team's scoring area.
 - If what you see doesn't fit this layout (for example a black-topped pile in the clean \
 group, a joker pile outside the 2,000-point group, or the groups out of order), still \
@@ -121,7 +124,7 @@ or a 9 seen upside down), count the pips in the middle of the card to decide.
 - For each open meld give its owner, its kind, and every visible card. List samba cards \
 in sequence order. If a card is partly hidden or ambiguous, give your best reading and \
 put its index in unsure_cards rather than leaving it out.
-- For each scoring pile give its owner, its category and its top card.
+- For each scoring pile give its owner, its column and its top card.
 - Set cut_off=true on a meld or pile that runs outside every photo's frame or is covered \
 in every photo, so it may be missing cards or its top card can't be read.
 - List each team's red-three pile if you see one. You can't count the cards in it; the \
@@ -193,9 +196,12 @@ class LlmMeld(BaseModel):
     photos: list[int] = _PHOTOS
 
 
+PileColumn = Literal["2000", "500", "300", "unknown"]
+
+
 class LlmPile(BaseModel):
     owner: str = _OWNER
-    category: PileCategory
+    column: PileColumn = Field(description="Which column of the scoring area the pile sits in.")
     top_card: str | None = Field(description="Card code of the visible top card; null if it can't be read.")
     cut_off: bool = _CUT_OFF
     photos: list[int] = _PHOTOS
@@ -421,7 +427,7 @@ def normalize(out: IdentifyBoardLlmOutput, *, photo_count: int) -> BoardReading:
     for p in out.piles:
         top = parse_card_code(p.top_card, allow_unknown_suit=True) if p.top_card else None
         owner = owner_of(p.owner)
-        category, issue = _check_pile(p.category, top, owner)
+        category, issue = _check_pile(_category_from_column(p.column, top), top, owner)
         if issue and issue not in layout_issues:
             layout_issues.append(issue)
         group(owner).scoring_piles.append(
@@ -496,6 +502,23 @@ def normalize(out: IdentifyBoardLlmOutput, *, photo_count: int) -> BoardReading:
         layout_issues=layout_issues,
         notes=out.notes,
     )
+
+
+def _category_from_column(column: str, top: Card | None) -> PileCategory:
+    """A scoring pile's kind follows from its column, plus its top card in the 2,000s."""
+    if column == "500":
+        return "clean"
+    if column == "300":
+        return "dirty"
+    if column == "2000":
+        if top is None:
+            return "unknown"
+        if top.rank in (Rank.JOKER, Rank.TWO):
+            return "wild"
+        if top.rank is Rank.SEVEN:
+            return "sevens"
+        return "samba"
+    return "unknown"
 
 
 TEAM_TOKEN = "{team:%s}"  # replaced with the team's name when shown to the player

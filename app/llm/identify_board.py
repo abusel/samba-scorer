@@ -83,10 +83,12 @@ only appear in the 2,000-point column; piles in the 500-point column have a red 
 top; piles in the 300-point column have a black card on top.
 - The team's red-three pile (a squared pile with a red 3 on top) sits with its scoring \
 area, usually at the top of a column. It is not a scoring pile.
-- Open sambas sit with their team's canastas in the meld area. A run of cards on its own \
-at the table edge, behind a team's melds and away from its canastas, is far more likely a \
-column of that team's scoring piles, especially when the cards look stacked or the \
-"run" skips ranks.
+- Telling open melds from scoring piles: open melds are fanned out so every card's \
+corner index shows; scoring piles are squared stacks with only each pile's top card \
+showing, arranged in overlapping columns. A fanned run in sequence (for example the 6, 7, \
+8, 9 and 10 of hearts spread side by side) is an open samba even when it lies near a \
+scoring area, so report it as an open meld and don't drop it. Treat cards as scoring \
+piles only when they look stacked.
 - Before answering, check each team: where are its melds, and where is its scoring area \
 behind them? If a team has melds on the table but you've found no scoring piles for it, \
 look again at the cards near the table edge behind its melds. If those are cut off by the \

@@ -57,6 +57,13 @@ export const getHandScan = (scanId: string): Promise<HandScan> => request(`/hand
 export const addHandPhoto = (scanId: string, image: File): Promise<HandScan> =>
   request(`/hands/${scanId}/photos`, form({ image }));
 
+/** Re-read a scan with the player's note about what the reading got wrong. */
+export const sendHandFeedback = (scanId: string, note: string): Promise<HandScan> =>
+  request(`/hands/${scanId}/feedback`, json({ note }));
+
+export const sendBoardFeedback = (scanId: string, note: string): Promise<BoardScan> =>
+  request(`/boards/${scanId}/feedback`, json({ note }));
+
 export const getHandQuestions = (scanId: string): Promise<HandQuestions> => request(`/hands/${scanId}/questions`);
 
 export const answerHand = (scanId: string, answers: Record<string, AnswerValue | null>): Promise<HandQuestions> =>

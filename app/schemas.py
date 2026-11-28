@@ -70,6 +70,12 @@ class AdminGrantResponse(BaseModel):
 ScanStatusOut = Literal["complete", "needs_more_photos", "incomplete"]
 
 
+class FeedbackRequest(BaseModel):
+    # What the reading got wrong, in the player's words, e.g. "The middle melds are
+    # canastas of queens and sixes, not sambas."
+    note: str = Field(min_length=3, max_length=1000)
+
+
 class SubmitAnswersRequest(BaseModel):
     # question id -> answer; null clears an answer.
     answers: dict[str, AnswerValue | None] = Field(min_length=1)

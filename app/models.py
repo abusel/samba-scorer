@@ -214,3 +214,21 @@ class Score(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+
+
+class ScanFeedback(Base):
+    """A player's note that a reading was wrong, with the readings before and after.
+
+    The scan is re-read with the note; the rows are kept to improve the prompts.
+    """
+
+    __tablename__ = "scan_feedback"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    scan_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("scans.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    note: Mapped[str] = mapped_column(Text)
+    reading_before: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    reading_after: Mapped[dict[str, Any] | None] = mapped_column(JSONB)  # None if the re-read failed
+    llm_job_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("llm_jobs.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

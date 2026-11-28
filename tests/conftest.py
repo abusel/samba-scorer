@@ -40,7 +40,10 @@ async def _schema() -> AsyncIterator[None]:
 async def _clean_tables() -> None:
     async with get_engine().begin() as conn:
         await conn.execute(
-            text("TRUNCATE users, credit_transactions, llm_jobs, scans, scan_photos, scores, games CASCADE")
+            text(
+                "TRUNCATE users, credit_transactions, llm_jobs, scans, scan_photos, scores, games, scan_feedback"
+                " CASCADE"
+            )
         )
 
 

@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { Navigate, useNavigate } from "react-router";
-import { useAddHandPhoto, useStartHandScan } from "../../api/hooks";
+import { useAddHandPhoto, useScanFeedback, useStartHandScan } from "../../api/hooks";
+import { FeedbackBox } from "../../components/FeedbackBox";
 import type { HandScan, Player } from "../../api/types";
 import { ArrowRight, Camera, Check, Plus, Retry } from "../../components/icons";
 import { PhotoInput } from "../../components/PhotoInput";
@@ -108,6 +109,16 @@ export default function HandPhotos() {
         </div>
       ) : null}
 
+      {shot?.status === "done" && shot.scanId && (
+        <div className="mx-6 mt-2 flex flex-col">
+          <HandFeedback
+            key={shot.scanId}
+            scanId={shot.scanId}
+            onFixed={(r) => update((d) => ({ ...d, hands: { ...d.hands, [active.id]: { ...d.hands[active.id]!, result: r } } }))}
+          />
+        </div>
+      )}
+
       <div role="tablist" aria-label="Hands to photograph" className="flex flex-wrap items-center justify-center gap-2 px-6 pt-[18px]">
         {order.map((p) => (
           <PlayerChip key={p.id} player={p} side={teamOf(game, p.id).teamIndex} active={p.id === active.id} status={draft.hands[p.id]?.status} onClick={() => setActiveId(p.id)} />
@@ -141,6 +152,19 @@ export default function HandPhotos() {
         </RoundAction>
       </div>
     </Screen>
+  );
+}
+
+function HandFeedback({ scanId, onFixed }: { scanId: string; onFixed: (r: HandScan) => void }) {
+  const feedback = useScanFeedback("hand", scanId);
+  return (
+    <FeedbackBox
+      prompt="Cards wrong? Tell us"
+      placeholder="e.g. The third card is the 9 of spades, not the 6, and there's no 5 of hearts."
+      busy={feedback.isPending}
+      error={feedback.error?.message}
+      onSend={(note) => feedback.mutateAsync(note).then(onFixed)}
+    />
   );
 }
 

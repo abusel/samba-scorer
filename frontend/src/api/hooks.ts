@@ -1,7 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { tokenStore } from "./client";
 import * as api from "./endpoints";
-import type { AnswerValue, NewGameRequest, PileKind, Round, RoundRequest, RoundUpdate, TeamKey } from "./types";
+import type {
+  AnswerValue,
+  BoardScan,
+  HandScan,
+  NewGameRequest,
+  PileKind,
+  Round,
+  RoundRequest,
+  RoundUpdate,
+  TeamKey,
+} from "./types";
 
 export const keys = {
   me: ["me"] as const,
@@ -106,6 +116,18 @@ export function useCorrectPiles(scanId: string | undefined) {
   return useMutation({
     mutationFn: (kinds: Record<string, PileKind>) => api.correctPiles(scanId!, kinds),
     // Corrections change which follow-up questions exist.
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["scans", scanId, "questions"] }),
+  });
+}
+
+/** Re-read a scan with the player's note; its questions are refetched afterwards. */
+export function useScanFeedback<K extends "hand" | "board">(kind: K, scanId: string | undefined) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (note: string) =>
+      (kind === "hand" ? api.sendHandFeedback(scanId!, note) : api.sendBoardFeedback(scanId!, note)) as Promise<
+        K extends "hand" ? HandScan : BoardScan
+      >,
     onSuccess: () => qc.invalidateQueries({ queryKey: ["scans", scanId, "questions"] }),
   });
 }

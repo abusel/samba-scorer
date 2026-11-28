@@ -18,10 +18,11 @@ from app.config import Settings, get_settings
 from app.deps import CurrentUser, SessionDep
 from app.errors import ErrorResponse
 from app.llm.client import LlmOptions, get_anthropic_client
+from app.llm.feedback import summarize_hand
 from app.llm.identify_board import TeamKey
 from app.llm.identify_hand import HandReading, identify_hand
 from app.models import LlmJobKind, Scan, ScanKind
-from app.schemas import HandQuestionsResponse, HandScanResponse, SubmitAnswersRequest
+from app.schemas import FeedbackRequest, HandQuestionsResponse, HandScanResponse, SubmitAnswersRequest
 from app.services import scans
 from app.services.hand_questions import apply_hand_answers, build_hand_questions
 
@@ -59,7 +60,9 @@ def _spec(settings: Settings, client: anthropic.AsyncAnthropic) -> scans.ScanSpe
             "no_rack": ("no_rack_detected", "We couldn't find a card rack in this photo."),
             "unreadable": ("hand_unreadable", "We found a rack but couldn't read the cards."),
         },
-        read=lambda photos: identify_hand(client, [img for img, _ in photos], opts),
+        read=lambda photos, correction: identify_hand(client, [img for img, _ in photos], opts, correction),
+        summarize=summarize_hand,
+        max_feedback=settings.scan_feedback_max,
     )
 
 
@@ -92,6 +95,22 @@ async def add_hand_photo(
     scan = await scans.load_scan(session, user.id, scan_id, ScanKind.HAND)
     prepared = await read_image_upload(image, settings)
     count = await scans.add_photo(session, _spec(settings, client), scan, prepared)
+    await session.refresh(user)
+    return _response(scan, photo_count=count, settings=settings, balance=user.credit_balance)
+
+
+@router.post("/hands/{scan_id}/feedback", response_model=HandScanResponse, responses=_ERROR_RESPONSES)
+async def hand_feedback(
+    scan_id: uuid.UUID,
+    body: FeedbackRequest,
+    user: CurrentUser,
+    session: SessionDep,
+    settings: SettingsDep,
+    client: ClientDep,
+) -> HandScanResponse:
+    """Re-read the rack with the player's note about what the reading got wrong."""
+    scan = await scans.load_scan(session, user.id, scan_id, ScanKind.HAND)
+    count = await scans.refine_scan(session, _spec(settings, client), scan, body.note.strip())
     await session.refresh(user)
     return _response(scan, photo_count=count, settings=settings, balance=user.credit_balance)
 

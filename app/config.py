@@ -52,6 +52,8 @@ class Settings(BaseSettings):
     # Photos per scan
     hand_scan_max_photos: int = 3
     board_scan_max_photos: int = 4
+    # Re-reads with a player's note, per scan (each is a full model call)
+    scan_feedback_max: int = 5
 
     # Uploads
     max_upload_bytes: int = 20 * 1024 * 1024

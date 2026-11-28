@@ -379,3 +379,23 @@ def test_cut_off_melds_and_no_scoring_area_gets_a_photo_request():
     [req] = reading.photo_requests
     assert (req.team, req.zone, req.shoot_from_team) == ("A", "scoring_piles", "A")
     assert "couldn't find this team's scoring area" in req.reason
+
+
+def test_meld_kind_follows_from_the_cards_not_the_label():
+    out = output(
+        [
+            meld("samba", ["QC", "QC", "QD", "QH"]),  # matching ranks: a canasta, whatever it was called
+            meld("samba", ["6D", "6C", "2H"]),  # with a wild: still a canasta
+            meld("canasta", ["6H", "7H", "8H", "9H"]),  # a same-suit run: a samba
+            meld("canasta", ["2H", "JOKER"]),  # only wilds
+            meld("samba", ["10H"], cut_off=True),  # one card: can't tell, keep the label
+        ]
+    )
+    melds = normalize(out, photo_count=1).team_a.open_melds
+    assert [(m.kind, m.rank, m.suit) for m in melds] == [
+        ("canasta", "Q", None),
+        ("canasta", "6", None),
+        ("samba", None, "hearts"),
+        ("wild_canasta", None, None),
+        ("samba", None, "hearts"),
+    ]

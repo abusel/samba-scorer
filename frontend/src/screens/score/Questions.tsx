@@ -2,7 +2,8 @@ import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Navigate, useNavigate } from "react-router";
 import * as api from "../../api/endpoints";
-import { useSaveRound } from "../../api/hooks";
+import { useSaveRound, useScanFeedback } from "../../api/hooks";
+import { FeedbackBox } from "../../components/FeedbackBox";
 import type { AnswerValue, BoardQuestions, HandQuestions, Question, Rank, Suit } from "../../api/types";
 import { Minus, Plus } from "../../components/icons";
 import { Avatar, Button, cx, Em, Footer, Intro, Screen, Sheet, Spinner, StepBar } from "../../components/ui";
@@ -43,6 +44,7 @@ export default function Questions() {
     })),
   });
 
+  const boardFeedback = useScanFeedback("board", draft.board?.scanId);
   const answer = useMutation({
     mutationFn: ({ group, answers }: { group: Group; answers: Answers }) =>
       group.kind === "board" ? api.answerBoard(group.scanId, answers) : api.answerHand(group.scanId, answers),
@@ -125,6 +127,19 @@ export default function Questions() {
       </Intro>
 
       <Sheet className="pt-[22px]">
+        <FeedbackBox
+          prompt="Questions don't make sense? Tell us what's on the table"
+          placeholder="e.g. Them's melds are canastas of queens, 7s and 6s, not sambas. Our scoring piles are 2 sambas and 3 clean."
+          busy={boardFeedback.isPending}
+          error={boardFeedback.error?.message}
+          waitHint="This takes about half a minute."
+          onSend={(note) =>
+            boardFeedback.mutateAsync(note).then((r) => {
+              setLocal({});
+              update((d) => (d.board ? { ...d, board: { ...d.board, result: r, status: "done", error: undefined } } : d));
+            })
+          }
+        />
         {loading && (
           <div className="flex flex-1 items-center justify-center gap-3 text-sm text-subtle">
             <Spinner /> Checking the photos…

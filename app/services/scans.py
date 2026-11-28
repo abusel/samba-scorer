@@ -19,8 +19,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import AppError
 from app.llm.client import StructuredResult
+from app.llm.feedback import Correction
 from app.llm.images import PreparedImage
-from app.models import LlmJobKind, Scan, ScanKind, ScanPhoto, ScanStatus
+from app.models import LlmJobKind, Scan, ScanFeedback, ScanKind, ScanPhoto, ScanStatus
 from app.services import jobs
 
 PhotoInput = tuple[PreparedImage, str | None]  # image, team whose seat it was taken from (boards)
@@ -35,7 +36,11 @@ class ScanSpec:
     max_photos: int
     # reading.outcome -> (error code, fallback message) for readings with nothing usable
     outcome_errors: dict[str, tuple[str, str]]
-    read: Callable[[list[PhotoInput]], Awaitable[StructuredResult[Any]]]
+    # read(photos, correction): correction is the player's note when re-reading with feedback
+    read: Callable[[list[PhotoInput], Correction | None], Awaitable[StructuredResult[Any]]]
+    # The stored reading as compact text, shown to the model alongside a player's note
+    summarize: Callable[[dict[str, Any]], str]
+    max_feedback: int = 5
 
 
 async def create_scan(
@@ -112,6 +117,54 @@ async def add_photo(
     return len(photos)
 
 
+async def refine_scan(session: AsyncSession, spec: ScanSpec, scan: Scan, note: str) -> int:
+    """Read a scan's photos again with the player's note about what the reading got wrong.
+
+    Keeps the note and both readings (for improving the prompts). On success the new
+    reading replaces the old one; answers are reset since cards and piles may renumber.
+    Returns the photo count.
+    """
+    if scan.status == ScanStatus.FAILED:
+        raise _failed()
+    used = await session.scalar(select(func.count()).select_from(ScanFeedback).where(ScanFeedback.scan_id == scan.id))
+    if (used or 0) >= spec.max_feedback:
+        raise AppError(
+            409, "feedback_limit", f"This scan has been re-read {spec.max_feedback} times; fix the rest by hand."
+        )
+
+    existing = await load_photos(session, scan.id)
+    photos = [(_to_prepared(p), p.taken_from_team) for p in existing]
+    before = dict(scan.result or {})
+    job = await jobs.start_job(
+        session,
+        user_id=scan.user_id,
+        kind=spec.job_kind,
+        model=spec.model,
+        input_meta={"photos": [_meta(img, team) for img, team in photos], "feedback": note},
+        cost=0,
+        scan_id=scan.id,
+    )
+    feedback = ScanFeedback(scan_id=scan.id, user_id=scan.user_id, note=note, reading_before=before, llm_job_id=job.id)
+    session.add(feedback)
+    await session.commit()
+
+    async def keep_reading() -> None:
+        """A failed re-read leaves the scan as it was."""
+
+    await _read(
+        session,
+        spec,
+        scan,
+        job,
+        photos,
+        cleanup=keep_reading,
+        correction=Correction(previous=spec.summarize(before), note=note),
+    )
+    feedback.reading_after = scan.result
+    await session.commit()
+    return len(photos)
+
+
 async def _read(
     session: AsyncSession,
     spec: ScanSpec,
@@ -120,8 +173,9 @@ async def _read(
     photos: list[PhotoInput],
     *,
     cleanup: Callable[[], Awaitable[None]],
+    correction: Correction | None = None,
 ) -> None:
-    result = await jobs.run_job(session, job, spec.read(photos), cleanup=cleanup)
+    result = await jobs.run_job(session, job, spec.read(photos, correction), cleanup=cleanup)
     reading = result.parsed
     jobs.record_result(job, reading)
     if reading.outcome != "identified":

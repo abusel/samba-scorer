@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { Navigate, useNavigate } from "react-router";
-import { useAddBoardPhoto, useCorrectPiles, useStartBoardScan } from "../../api/hooks";
+import { useAddBoardPhoto, useCorrectPiles, useScanFeedback, useStartBoardScan } from "../../api/hooks";
+import { FeedbackBox } from "../../components/FeedbackBox";
 import type { BoardScan, BoardTeam, PhotoRequest, PileKind, ScoringSummary, TeamKey } from "../../api/types";
 import { cardLabel } from "../../lib/cards";
 import { Alert, Camera, Plus } from "../../components/icons";
@@ -15,6 +16,7 @@ export default function TablePhotos() {
   const start = useStartBoardScan();
   const add = useAddBoardPhoto();
   const correct = useCorrectPiles(draft.board?.scanId);
+  const feedback = useScanFeedback("board", draft.board?.scanId);
   const input = useRef<HTMLInputElement>(null);
   const mode = useRef<"new" | "add">("new");
   const board = draft.board;
@@ -176,6 +178,18 @@ export default function TablePhotos() {
                     onTake={() => pick("add", r.shoot_from_team)}
                   />
                 ))}
+                <FeedbackBox
+                  prompt="Something wrong? Tell us"
+                  placeholder="e.g. The melds on the left are canastas of queens and sixes, not sambas."
+                  busy={feedback.isPending}
+                  error={feedback.error?.message}
+                  waitHint="This takes about half a minute."
+                  onSend={(note) =>
+                    feedback.mutateAsync(note).then((r) =>
+                      update((d) => (d.board ? { ...d, board: { ...d.board, result: r, status: "done", error: undefined } } : d)),
+                    )
+                  }
+                />
                 {result.status === "incomplete" && (
                   <Note>That's the most photos one table can take. We'll ask about anything still out of view.</Note>
                 )}

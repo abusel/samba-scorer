@@ -23,6 +23,7 @@ from app.llm.card_schema import (
     to_card_question,
 )
 from app.llm.client import LlmOptions, StructuredResult, parse_structured
+from app.llm.feedback import Correction, correction_content
 from app.llm.images import PreparedImage, rotate_upright
 
 SYSTEM_PROMPT = """\
@@ -131,9 +132,12 @@ def build_content(photos: list[PreparedImage]) -> list[dict]:
 
 
 async def identify_hand(
-    client: anthropic.AsyncAnthropic, photos: list[PreparedImage], opts: LlmOptions
+    client: anthropic.AsyncAnthropic,
+    photos: list[PreparedImage],
+    opts: LlmOptions,
+    correction: Correction | None = None,
 ) -> StructuredResult[HandReading]:
-    raw = await _read(client, photos, opts)
+    raw = await _read(client, photos, opts, correction)
     # Sideways or upside-down photos get misread (a rotated 9 looks like a 6), so if any
     # photo isn't upright, turn it upright and read once more.
     turns = raw.parsed.card_tops_point
@@ -141,7 +145,7 @@ async def identify_hand(
         upright = [
             await asyncio.to_thread(rotate_upright, p, turns[i]) if i < len(turns) else p for i, p in enumerate(photos)
         ]
-        second = await _read(client, upright, opts)
+        second = await _read(client, upright, opts, correction)
         raw = replace(
             second,
             input_tokens=raw.input_tokens + second.input_tokens,
@@ -151,13 +155,13 @@ async def identify_hand(
 
 
 async def _read(
-    client: anthropic.AsyncAnthropic, photos: list[PreparedImage], opts: LlmOptions
+    client: anthropic.AsyncAnthropic, photos: list[PreparedImage], opts: LlmOptions, correction: Correction | None
 ) -> StructuredResult[IdentifyHandLlmOutput]:
     return await parse_structured(
         client,
         opts,
         system=SYSTEM_PROMPT,
-        content=build_content(photos),
+        content=build_content(photos) + correction_content(correction, "this rack"),
         output_format=IdentifyHandLlmOutput,
     )
 

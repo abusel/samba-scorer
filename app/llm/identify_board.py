@@ -26,6 +26,7 @@ from app.llm.card_schema import (
     to_card_question,
 )
 from app.llm.client import LlmOptions, StructuredResult, parse_structured
+from app.llm.feedback import Correction, correction_content
 from app.llm.images import PreparedImage
 
 TeamKey = Literal["A", "B"]
@@ -341,13 +342,16 @@ def build_content(photos: list[tuple[PreparedImage, TeamKey]]) -> list[dict]:
 
 
 async def identify_board(
-    client: anthropic.AsyncAnthropic, photos: list[tuple[PreparedImage, TeamKey]], opts: LlmOptions
+    client: anthropic.AsyncAnthropic,
+    photos: list[tuple[PreparedImage, TeamKey]],
+    opts: LlmOptions,
+    correction: Correction | None = None,
 ) -> StructuredResult[BoardReading]:
     raw = await parse_structured(
         client,
         opts,
         system=SYSTEM_PROMPT,
-        content=build_content(photos),
+        content=build_content(photos) + correction_content(correction, "this table"),
         output_format=IdentifyBoardLlmOutput,
     )
     return replace(raw, parsed=normalize(raw.parsed, photo_count=len(photos)))  # type: ignore[arg-type]
@@ -402,11 +406,12 @@ def normalize(out: IdentifyBoardLlmOutput, *, photo_count: int) -> BoardReading:
         owner = owner_of(m.owner)
         melds = group(owner).open_melds
         meld_refs[i] = (owner, len(melds), index_map)
+        kind = meld_kind_from_cards(m.kind, cards)
         melds.append(
             Meld(
-                kind=m.kind,
-                rank=_canasta_rank(cards) if m.kind == "canasta" else None,
-                suit=_samba_suit(cards) if m.kind == "samba" else None,
+                kind=kind,
+                rank=_canasta_rank(cards) if kind == "canasta" else None,
+                suit=_samba_suit(cards) if kind == "samba" else None,
                 cards=cards,
                 cut_off=m.cut_off,
                 photos=_photos(m.photos, photo_count),
@@ -531,6 +536,23 @@ def _check_pile(category: PileCategory, top: Card | None, owner: str) -> tuple[P
 def _owner_key(raw: str) -> str:
     key = raw.strip().upper()
     return key.removeprefix("TEAM").strip() if key.startswith("TEAM") else key
+
+
+def meld_kind_from_cards(said: MeldKind, cards: list[ReadCard]) -> MeldKind:
+    """A meld's kind follows from its cards, so don't let a mislabel stand: matching ranks
+    (with or without wilds) are a canasta, a same-suit run without wilds is a samba, and
+    only wild cards make a wild canasta. The model's label is kept only when the cards
+    can't decide (e.g. a single card at the edge of the photo)."""
+    naturals = [c for c in cards if c.rank not in (Rank.TWO, Rank.JOKER)]
+    if not naturals:
+        return "wild_canasta"
+    ranks = {c.rank for c in naturals}
+    if len(ranks) == 1 and (len(cards) > 1 or said == "canasta"):
+        return "canasta"
+    suits = {c.suit for c in cards if c.suit}
+    if len(naturals) == len(cards) and len(ranks) == len(cards) and len(suits) <= 1 and len(cards) > 1:
+        return "samba"
+    return said
 
 
 def _canasta_rank(cards: list[ReadCard]) -> Rank | None:

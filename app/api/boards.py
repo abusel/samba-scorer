@@ -24,12 +24,14 @@ from app.config import Settings, get_settings
 from app.deps import CurrentUser, SessionDep
 from app.errors import ErrorResponse
 from app.llm.client import LlmOptions, get_anthropic_client
+from app.llm.feedback import summarize_board
 from app.llm.identify_board import TEAM_TOKEN, BoardReading, PhotoRequest, TeamKey, identify_board
 from app.models import LlmJobKind, Scan, ScanKind
 from app.schemas import (
     BoardQuestionsResponse,
     BoardScanResponse,
     CorrectPilesRequest,
+    FeedbackRequest,
     PhotoRequestOut,
     PileOut,
     ScoringSummary,
@@ -75,7 +77,9 @@ def _spec(settings: Settings, client: anthropic.AsyncAnthropic) -> scans.ScanSpe
             "no_board": ("no_board_detected", "We couldn't find melds on a card table in this photo."),
             "unreadable": ("board_unreadable", "We found the table but couldn't read the melds."),
         },
-        read=lambda photos: identify_board(client, photos, opts),  # type: ignore[arg-type]
+        read=lambda photos, correction: identify_board(client, photos, opts, correction),  # type: ignore[arg-type]
+        summarize=summarize_board,
+        max_feedback=settings.scan_feedback_max,
     )
 
 
@@ -118,6 +122,22 @@ async def add_board_photo(
     scan = await scans.load_scan(session, user.id, scan_id, ScanKind.BOARD)
     prepared = await read_image_upload(image, settings)
     count = await scans.add_photo(session, _spec(settings, client), scan, prepared, taken_from_team=taken_from_team)
+    await session.refresh(user)
+    return _response(scan, photo_count=count, settings=settings, balance=user.credit_balance)
+
+
+@router.post("/boards/{scan_id}/feedback", response_model=BoardScanResponse, responses=_ERROR_RESPONSES)
+async def board_feedback(
+    scan_id: uuid.UUID,
+    body: FeedbackRequest,
+    user: CurrentUser,
+    session: SessionDep,
+    settings: SettingsDep,
+    client: ClientDep,
+) -> BoardScanResponse:
+    """Re-read the table with the player's note about what the reading got wrong."""
+    scan = await scans.load_scan(session, user.id, scan_id, ScanKind.BOARD)
+    count = await scans.refine_scan(session, _spec(settings, client), scan, body.note.strip())
     await session.refresh(user)
     return _response(scan, photo_count=count, settings=settings, balance=user.credit_balance)
 

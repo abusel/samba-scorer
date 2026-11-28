@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Navigate, useNavigate } from "react-router";
-import { useAddBoardPhoto, useCorrectPiles, useScanFeedback, useStartBoardScan } from "../../api/hooks";
+import { useAddBoardPhotos, useCorrectPiles, useScanFeedback, useStartBoardScan } from "../../api/hooks";
 import { FeedbackBox } from "../../components/FeedbackBox";
 import type { BoardScan, BoardTeam, PhotoRequest, PileKind, ScoringSummary, TeamKey } from "../../api/types";
 import { cardLabel } from "../../lib/cards";
@@ -14,7 +14,7 @@ export default function TablePhotos() {
   const { game, draft, update } = useGameCtx();
   const navigate = useNavigate();
   const start = useStartBoardScan();
-  const add = useAddBoardPhoto();
+  const add = useAddBoardPhotos();
   const correct = useCorrectPiles(draft.board?.scanId);
   const feedback = useScanFeedback("board", draft.board?.scanId);
   const input = useRef<HTMLInputElement>(null);
@@ -35,11 +35,12 @@ export default function TablePhotos() {
     input.current?.click();
   };
 
-  const onPick = (file: File) => {
-    const previewUrl = URL.createObjectURL(file);
+  const onPick = (files: File[]) => {
+    const urls = files.map((f) => URL.createObjectURL(f));
+    const previewUrl = urls.at(-1)!;
     const adding = mode.current === "add" && board?.scanId && result?.can_add_photo;
     const takenFrom = side;
-    const previews = adding ? [...board.previews, previewUrl] : [previewUrl];
+    const previews = adding ? [...board.previews, ...urls] : urls;
     const settle = (s: Partial<ScanState<BoardScan>>) =>
       update((d) => (d.board?.previews.at(-1) === previewUrl ? { ...d, board: { ...d.board, ...s } } : d));
     update((d) => ({
@@ -49,8 +50,8 @@ export default function TablePhotos() {
         : { previews, status: "reading", takenFrom },
     }));
     const read = adding
-      ? add.mutateAsync({ scanId: board.scanId!, image: file, takenFromTeam: takenFrom })
-      : start.mutateAsync({ image: file, takenFromTeam: takenFrom, teamNames: names });
+      ? add.mutateAsync({ scanId: board.scanId!, images: files, takenFromTeam: takenFrom })
+      : start.mutateAsync({ images: files, takenFromTeam: takenFrom, teamNames: names });
     read.then(
       (r) => settle({ scanId: r.scan_id, status: "done", result: r, error: undefined }),
       // A failed extra photo is discarded server-side; keep the previous reading.
@@ -98,8 +99,11 @@ export default function TablePhotos() {
             className="flex min-h-[132px] flex-col items-center justify-center gap-2.5 rounded-xl border-[1.5px] border-dashed border-faint text-accent-deep hover:bg-quiet"
           >
             <Camera size={26} />
-            <span className="text-[15px] font-semibold">Take a photo of the table</span>
-            <span className="text-xs text-subtle">Stand at {teamName(side)}'s side and get every meld in frame.</span>
+            <span className="text-[15px] font-semibold">Take photos of the table</span>
+            <span className="px-6 text-center text-xs leading-[1.4] text-subtle">
+              Stand at {teamName(side)}'s side. You can pick several at once: the whole table plus close-ups of
+              each team's scoring area.
+            </span>
           </button>
         )}
 
@@ -170,6 +174,11 @@ export default function TablePhotos() {
                     <span className="font-semibold">Check this scoring pile.</span> {issue}
                   </Note>
                 ))}
+                {result.photo_requests.length > 1 && result.can_add_photo && !reading && (
+                  <p className="text-[13px] leading-[1.4] text-subtle">
+                    Take all of these, then pick them together in one go; we'll read them all at once.
+                  </p>
+                )}
                 {result.photo_requests.map((r, i) => (
                   <RequestCard
                     key={i}

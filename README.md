@@ -56,6 +56,8 @@ uv run ruff check .
 | GET | `/scores/{id}` | the breakdown, recomputed from the scans' current answers |
 | PATCH | `/scores/{id}` | replace `hands` and/or `round` (went out, perfect cut, super-samba round, adjustments) |
 
+Every scan endpoint takes one or more photos: repeat the `image` form field to send several, and they're read together in one model call (up to the scan's photo cap).
+
 Any image format Pillow can read is accepted (HEIC and multi-picture MPO JPEGs from iPhones,
 JPEG, PNG, WebP, GIF, AVIF, TIFF, ...); anything the model API doesn't take is converted to
 JPEG, and photos are rotated/downscaled before being sent to the model.

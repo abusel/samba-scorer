@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Navigate, useNavigate } from "react-router";
-import { useAddHandPhoto, useScanFeedback, useStartHandScan } from "../../api/hooks";
+import { useAddHandPhotos, useScanFeedback, useStartHandScan } from "../../api/hooks";
 import { FeedbackBox } from "../../components/FeedbackBox";
 import type { HandScan, Player } from "../../api/types";
 import { ArrowRight, Camera, Check, Plus, Retry } from "../../components/icons";
@@ -17,7 +17,7 @@ export default function HandPhotos() {
   const { game, draft, update } = useGameCtx();
   const navigate = useNavigate();
   const start = useStartHandScan();
-  const add = useAddHandPhoto();
+  const add = useAddHandPhotos();
   const input = useRef<HTMLInputElement>(null);
   // What the next picked photo is for: a fresh scan (first photo / retake) or an extra photo.
   const mode = useRef<"new" | "add">("new");
@@ -39,12 +39,13 @@ export default function HandPhotos() {
     input.current?.click();
   };
 
-  const onPick = (file: File) => {
+  const onPick = (files: File[]) => {
     const id = active.id;
-    const previewUrl = URL.createObjectURL(file);
+    const urls = files.map((f) => URL.createObjectURL(f));
+    const previewUrl = urls.at(-1)!;
     const prev = draft.hands[id];
     const adding = mode.current === "add" && prev?.scanId && prev.result?.can_add_photo;
-    const previews = adding ? [...prev.previews, previewUrl] : [previewUrl];
+    const previews = adding ? [...prev.previews, ...urls] : urls;
     // Only apply a result if that photo is still the newest one for this player.
     const settle = (s: Partial<ScanState<HandScan>>) =>
       update((d) => {
@@ -61,8 +62,8 @@ export default function HandPhotos() {
     }));
     // mutateAsync (not mutate) so every in-flight photo settles, even after switching player.
     const read = adding
-      ? add.mutateAsync({ scanId: prev.scanId!, image: file })
-      : start.mutateAsync({ image: file, playerName: active.name, team: teamOf(game, id).team.key });
+      ? add.mutateAsync({ scanId: prev.scanId!, images: files })
+      : start.mutateAsync({ images: files, playerName: active.name, team: teamOf(game, id).team.key });
     read.then(
       (result) => settle({ scanId: result.scan_id, status: "done", result, error: undefined }),
       // An extra photo that fails leaves the scan's previous reading in place.
@@ -118,6 +119,16 @@ export default function HandPhotos() {
           />
         </div>
       )}
+
+      <div className="flex justify-center px-6 pt-1">
+        <button
+          type="button"
+          onClick={() => navigate(`/games/${game.id}/score/table`)}
+          className="h-10 px-2 text-[13px] font-semibold text-accent-deep hover:text-ink"
+        >
+          Skip racks: hands were counted into the board
+        </button>
+      </div>
 
       <div role="tablist" aria-label="Hands to photograph" className="flex flex-wrap items-center justify-center gap-2 px-6 pt-[18px]">
         {order.map((p) => (

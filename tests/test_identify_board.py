@@ -422,3 +422,24 @@ def test_pile_kind_comes_from_its_column_not_its_colour():
         "samba", "samba", "sevens", "wild", "clean", "dirty", "unknown"
     ]  # fmt: skip
     assert reading.layout_issues == []
+
+
+async def test_several_photos_at_once_are_read_in_one_call(client, auth_headers, fake_llm):
+    fake_llm.response = fake_response(first_photo_reading())
+    files = [("image", (f"t{i}.png", png_bytes(), "image/png")) for i in range(2)]
+    r = await client.post(URL, files=files, data={"taken_from_team": "A"}, headers=auth_headers)
+    assert r.status_code == 201, r.text
+    assert r.json()["photo_count"] == 2 and len(fake_llm.calls) == 1
+    content = fake_llm.calls[0]["messages"][0]["content"]
+    assert sum(b["type"] == "image" for b in content) == 2
+
+    # Cap is 3 in tests: one more fits, two more don't.
+    scan_id = r.json()["scan_id"]
+    two = [("image", (f"u{i}.png", png_bytes(), "image/png")) for i in range(2)]
+    r = await client.post(f"{URL}/{scan_id}/photos", files=two, data={"taken_from_team": "B"}, headers=auth_headers)
+    assert r.status_code == 409 and r.json()["error"]["details"]["room"] == 1
+    assert len(fake_llm.calls) == 1  # nothing was read
+
+    fake_llm.response = fake_response(merged_reading())
+    r = await client.post(f"{URL}/{scan_id}/photos", files=two[:1], data={"taken_from_team": "B"}, headers=auth_headers)
+    assert r.status_code == 200 and r.json()["photo_count"] == 3 and len(fake_llm.calls) == 2

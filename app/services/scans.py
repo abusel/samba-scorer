@@ -47,12 +47,14 @@ async def create_scan(
     session: AsyncSession,
     user_id: uuid.UUID,
     spec: ScanSpec,
-    image: PreparedImage,
+    images: list[PreparedImage],
     *,
     taken_from_team: str | None = None,
     team_names: dict[str, str] | None = None,
     context: dict[str, Any] | None = None,
 ) -> Scan:
+    """Create a scan from one or more photos, read together in one model call."""
+    _check_count(spec, 0, len(images))
     scan = Scan(
         user_id=user_id,
         kind=spec.kind,
@@ -62,14 +64,16 @@ async def create_scan(
     )
     session.add(scan)
     await session.flush()
-    session.add(_photo_row(scan.id, 0, image, taken_from_team))
-    # Charged once, on the first photo; later photos are free up to the cap.
+    photos = [(img, taken_from_team) for img in images]
+    for i, img in enumerate(images):
+        session.add(_photo_row(scan.id, i, img, taken_from_team))
+    # Charged once, when the scan is created; later photos are free up to the cap.
     job = await jobs.start_job(
         session,
         user_id=user_id,
         kind=spec.job_kind,
         model=spec.model,
-        input_meta={"photos": [_meta(image, taken_from_team)]},
+        input_meta={"photos": [_meta(img, team) for img, team in photos]},
         cost=spec.cost,
         scan_id=scan.id,
     )
@@ -78,23 +82,27 @@ async def create_scan(
     async def mark_failed() -> None:
         scan.status = ScanStatus.FAILED
 
-    await _read(session, spec, scan, job, [(image, taken_from_team)], cleanup=mark_failed)
+    await _read(session, spec, scan, job, photos, cleanup=mark_failed)
     return scan
 
 
-async def add_photo(
-    session: AsyncSession, spec: ScanSpec, scan: Scan, image: PreparedImage, *, taken_from_team: str | None = None
+async def add_photos(
+    session: AsyncSession,
+    spec: ScanSpec,
+    scan: Scan,
+    images: list[PreparedImage],
+    *,
+    taken_from_team: str | None = None,
 ) -> int:
-    """Add a photo and re-read; returns the new photo count."""
+    """Add one or more photos and re-read everything once; returns the new photo count."""
     if scan.status == ScanStatus.FAILED:
         raise _failed()
     existing = await load_photos(session, scan.id)
-    if len(existing) >= spec.max_photos:
-        raise AppError(409, "photo_limit_reached", f"A scan can have at most {spec.max_photos} photos.")
+    _check_count(spec, len(existing), len(images))
 
-    photos = [(_to_prepared(p), p.taken_from_team) for p in existing] + [(image, taken_from_team)]
-    new_photo = _photo_row(scan.id, len(existing), image, taken_from_team)
-    session.add(new_photo)
+    photos = [(_to_prepared(p), p.taken_from_team) for p in existing] + [(img, taken_from_team) for img in images]
+    new_rows = [_photo_row(scan.id, len(existing) + i, img, taken_from_team) for i, img in enumerate(images)]
+    session.add_all(new_rows)
     job = await jobs.start_job(
         session,
         user_id=scan.user_id,
@@ -106,15 +114,31 @@ async def add_photo(
     )
     try:
         await session.commit()
-    except IntegrityError as exc:  # another photo for this scan landed at the same position
+    except IntegrityError as exc:  # another upload for this scan landed at the same positions
         await session.rollback()
         raise AppError(409, "photo_upload_conflict", "Another photo is being added to this scan; try again.") from exc
 
-    async def drop_photo() -> None:
-        await session.delete(new_photo)
+    async def drop_photos() -> None:
+        # Photos that couldn't be used are discarded; the scan keeps its previous reading.
+        for row in new_rows:
+            await session.delete(row)
 
-    await _read(session, spec, scan, job, photos, cleanup=drop_photo)
+    await _read(session, spec, scan, job, photos, cleanup=drop_photos)
     return len(photos)
+
+
+def _check_count(spec: ScanSpec, existing: int, adding: int) -> None:
+    if adding < 1:
+        raise AppError(400, "invalid_image", "Add at least one photo.")
+    if existing + adding > spec.max_photos:
+        left = spec.max_photos - existing
+        raise AppError(
+            409,
+            "photo_limit_reached",
+            f"A scan can have at most {spec.max_photos} photos"
+            + (f"; this one has room for {left} more." if left > 0 else "."),
+            {"max_photos": spec.max_photos, "room": max(left, 0)},
+        )
 
 
 async def refine_scan(session: AsyncSession, spec: ScanSpec, scan: Scan, note: str) -> int:

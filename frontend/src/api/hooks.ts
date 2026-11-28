@@ -92,23 +92,23 @@ export function useSaveRound(gameId: string) {
 
 export const useStartHandScan = () =>
   useMutation({
-    mutationFn: (v: { image: File; playerName: string; team: TeamKey }) =>
-      api.startHandScan(v.image, v.playerName, v.team),
+    mutationFn: (v: { images: File[]; playerName: string; team: TeamKey }) =>
+      api.startHandScan(v.images, v.playerName, v.team),
   });
 
-export const useAddHandPhoto = () =>
-  useMutation({ mutationFn: (v: { scanId: string; image: File }) => api.addHandPhoto(v.scanId, v.image) });
+export const useAddHandPhotos = () =>
+  useMutation({ mutationFn: (v: { scanId: string; images: File[] }) => api.addHandPhotos(v.scanId, v.images) });
 
 export const useStartBoardScan = () =>
   useMutation({
-    mutationFn: (v: { image: File; takenFromTeam: TeamKey; teamNames: [string, string] }) =>
-      api.startBoardScan(v.image, v.takenFromTeam, v.teamNames),
+    mutationFn: (v: { images: File[]; takenFromTeam: TeamKey; teamNames: [string, string] }) =>
+      api.startBoardScan(v.images, v.takenFromTeam, v.teamNames),
   });
 
-export const useAddBoardPhoto = () =>
+export const useAddBoardPhotos = () =>
   useMutation({
-    mutationFn: (v: { scanId: string; image: File; takenFromTeam: TeamKey }) =>
-      api.addBoardPhoto(v.scanId, v.image, v.takenFromTeam),
+    mutationFn: (v: { scanId: string; images: File[]; takenFromTeam: TeamKey }) =>
+      api.addBoardPhotos(v.scanId, v.images, v.takenFromTeam),
   });
 
 export function useCorrectPiles(scanId: string | undefined) {

@@ -19,7 +19,7 @@ from typing import Annotated
 import anthropic
 from fastapi import APIRouter, Depends, File, Form, UploadFile, status
 
-from app.api.uploads import read_image_upload
+from app.api.uploads import read_image_uploads
 from app.config import Settings, get_settings
 from app.deps import CurrentUser, SessionDep
 from app.errors import ErrorResponse
@@ -60,7 +60,8 @@ _QUESTION_RESPONSES = {
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 ClientDep = Annotated[anthropic.AsyncAnthropic, Depends(get_anthropic_client)]
-ImageUpload = Annotated[UploadFile, File(description="Photo of the table showing the melds and scoring piles")]
+# One or more photos: repeat the "image" field to send several, read together in one go.
+ImageUpload = Annotated[list[UploadFile], File(description="Photo(s) of the table: melds and scoring piles")]
 TakenFrom = Annotated[TeamKey, Form(description='Which team\'s seat the photo was taken from: "A" or "B"')]
 TeamName = Annotated[str, Form(min_length=1, max_length=40)]
 
@@ -96,7 +97,7 @@ async def create_board_scan(
     team_a_name: TeamName = "Team A",
     team_b_name: TeamName = "Team B",
 ) -> BoardScanResponse:
-    prepared = await read_image_upload(image, settings)
+    prepared = await read_image_uploads(image, settings)
     scan = await scans.create_scan(
         session,
         user.id,
@@ -106,7 +107,7 @@ async def create_board_scan(
         team_names={"A": team_a_name.strip(), "B": team_b_name.strip()},
     )
     await session.refresh(user)
-    return _response(scan, photo_count=1, settings=settings, balance=user.credit_balance)
+    return _response(scan, photo_count=len(prepared), settings=settings, balance=user.credit_balance)
 
 
 @router.post("/boards/{scan_id}/photos", response_model=BoardScanResponse, responses=_ERROR_RESPONSES)
@@ -120,8 +121,8 @@ async def add_board_photo(
     taken_from_team: TakenFrom,
 ) -> BoardScanResponse:
     scan = await scans.load_scan(session, user.id, scan_id, ScanKind.BOARD)
-    prepared = await read_image_upload(image, settings)
-    count = await scans.add_photo(session, _spec(settings, client), scan, prepared, taken_from_team=taken_from_team)
+    prepared = await read_image_uploads(image, settings)
+    count = await scans.add_photos(session, _spec(settings, client), scan, prepared, taken_from_team=taken_from_team)
     await session.refresh(user)
     return _response(scan, photo_count=count, settings=settings, balance=user.credit_balance)
 

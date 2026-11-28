@@ -19,9 +19,12 @@ import type {
 
 const json = (body: unknown, method = "POST"): RequestInit => ({ method, body: JSON.stringify(body) });
 
-function form(fields: Record<string, string | File | null | undefined>): RequestInit {
+function form(fields: Record<string, string | File | File[] | null | undefined>): RequestInit {
   const body = new FormData();
-  for (const [k, v] of Object.entries(fields)) if (v != null) body.append(k, v);
+  for (const [k, v] of Object.entries(fields)) {
+    if (v == null) continue;
+    for (const item of Array.isArray(v) ? v : [v]) body.append(k, item); // repeated field = several photos
+  }
   return { method: "POST", body };
 }
 
@@ -49,13 +52,13 @@ export const updateRound = (gameId: string, n: number, body: RoundUpdate): Promi
 
 // ---- hand scans (one player's rack) ------------------------------------------
 
-export const startHandScan = (image: File, playerName: string, team: TeamKey): Promise<HandScan> =>
-  request("/hands", form({ image, player_name: playerName, team }));
+export const startHandScan = (images: File[], playerName: string, team: TeamKey): Promise<HandScan> =>
+  request("/hands", form({ image: images, player_name: playerName, team }));
 
 export const getHandScan = (scanId: string): Promise<HandScan> => request(`/hands/${scanId}`);
 
-export const addHandPhoto = (scanId: string, image: File): Promise<HandScan> =>
-  request(`/hands/${scanId}/photos`, form({ image }));
+export const addHandPhotos = (scanId: string, images: File[]): Promise<HandScan> =>
+  request(`/hands/${scanId}/photos`, form({ image: images }));
 
 /** Re-read a scan with the player's note about what the reading got wrong. */
 export const sendHandFeedback = (scanId: string, note: string): Promise<HandScan> =>
@@ -72,16 +75,19 @@ export const answerHand = (scanId: string, answers: Record<string, AnswerValue |
 // ---- board scans (the table) ----------------------------------------------------
 
 export const startBoardScan = (
-  image: File,
+  images: File[],
   takenFromTeam: TeamKey,
   teamNames: [string, string],
 ): Promise<BoardScan> =>
-  request("/boards", form({ image, taken_from_team: takenFromTeam, team_a_name: teamNames[0], team_b_name: teamNames[1] }));
+  request(
+    "/boards",
+    form({ image: images, taken_from_team: takenFromTeam, team_a_name: teamNames[0], team_b_name: teamNames[1] }),
+  );
 
 export const getBoardScan = (scanId: string): Promise<BoardScan> => request(`/boards/${scanId}`);
 
-export const addBoardPhoto = (scanId: string, image: File, takenFromTeam: TeamKey): Promise<BoardScan> =>
-  request(`/boards/${scanId}/photos`, form({ image, taken_from_team: takenFromTeam }));
+export const addBoardPhotos = (scanId: string, images: File[], takenFromTeam: TeamKey): Promise<BoardScan> =>
+  request(`/boards/${scanId}/photos`, form({ image: images, taken_from_team: takenFromTeam }));
 
 /** Correct the kind of scoring piles the reading got wrong, e.g. {"A.p0": "clean"}. */
 export const correctPiles = (scanId: string, kinds: Record<string, PileKind>): Promise<BoardScan> =>

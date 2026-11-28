@@ -317,3 +317,11 @@ async def test_upright_photo_is_read_once(fake_llm):
     fake_llm.response = fake_response(hand_output(["KS"]))
     await identify_hand(fake_llm, [prepare_image(png_bytes())], LlmOptions("claude-haiku-5-5", "medium", 1000))
     assert len(fake_llm.calls) == 1
+
+
+async def test_hand_scan_takes_several_photos_in_one_read(client, auth_headers, fake_llm):
+    fake_llm.response = fake_response(hand_output(["KS", "QH"]))
+    files = [("image", (f"r{i}.png", png_bytes(), "image/png")) for i in range(2)]
+    r = await client.post(URL, files=files, headers=auth_headers)
+    assert r.status_code == 201, r.text
+    assert r.json()["photo_count"] == 2 and len(fake_llm.calls) == 1

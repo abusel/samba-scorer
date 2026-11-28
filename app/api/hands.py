@@ -13,7 +13,7 @@ from typing import Annotated
 import anthropic
 from fastapi import APIRouter, Depends, File, Form, UploadFile, status
 
-from app.api.uploads import read_image_upload
+from app.api.uploads import read_image_uploads
 from app.config import Settings, get_settings
 from app.deps import CurrentUser, SessionDep
 from app.errors import ErrorResponse
@@ -45,7 +45,8 @@ _QUESTION_RESPONSES = {
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 ClientDep = Annotated[anthropic.AsyncAnthropic, Depends(get_anthropic_client)]
-ImageUpload = Annotated[UploadFile, File(description="Photo of one player's rack")]
+# One or more photos: repeat the "image" field to send several, read together in one go.
+ImageUpload = Annotated[list[UploadFile], File(description="Photo(s) of one player's rack")]
 
 
 def _spec(settings: Settings, client: anthropic.AsyncAnthropic) -> scans.ScanSpec:
@@ -76,11 +77,11 @@ async def create_hand_scan(
     player_name: Annotated[str | None, Form(max_length=40)] = None,
     team: Annotated[TeamKey | None, Form()] = None,
 ) -> HandScanResponse:
-    prepared = await read_image_upload(image, settings)
+    prepared = await read_image_uploads(image, settings)
     context = {k: v for k, v in {"player_name": player_name, "team": team}.items() if v}
     scan = await scans.create_scan(session, user.id, _spec(settings, client), prepared, context=context)
     await session.refresh(user)
-    return _response(scan, photo_count=1, settings=settings, balance=user.credit_balance)
+    return _response(scan, photo_count=len(prepared), settings=settings, balance=user.credit_balance)
 
 
 @router.post("/hands/{scan_id}/photos", response_model=HandScanResponse, responses=_ERROR_RESPONSES)
@@ -93,8 +94,8 @@ async def add_hand_photo(
     image: ImageUpload,
 ) -> HandScanResponse:
     scan = await scans.load_scan(session, user.id, scan_id, ScanKind.HAND)
-    prepared = await read_image_upload(image, settings)
-    count = await scans.add_photo(session, _spec(settings, client), scan, prepared)
+    prepared = await read_image_uploads(image, settings)
+    count = await scans.add_photos(session, _spec(settings, client), scan, prepared)
     await session.refresh(user)
     return _response(scan, photo_count=count, settings=settings, balance=user.credit_balance)
 
